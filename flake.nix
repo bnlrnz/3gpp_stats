@@ -85,7 +85,7 @@
           default = pkgs.runCommand "3gpp-stats-tests" { nativeBuildInputs = [ python ]; } ''
             cp -r ${self}/. .
             chmod -R u+w .
-            pytest -q
+            PYTHONPATH=. pytest -q
             mkdir -p $out
           '';
         }
