@@ -17,6 +17,8 @@ RAW = Path(config.DEFAULT_RAW_DIR)
 
 @pytest.fixture(scope="module")
 def db(tmp_path_factory):
+    if not (RAW / "meetings.json").exists():
+        pytest.skip(f"portal cache not fetched under {RAW}")
     path = tmp_path_factory.mktemp("db") / "test.sqlite"
     normalize.run(RAW, path)
     return connect(path)
