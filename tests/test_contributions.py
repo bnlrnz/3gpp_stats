@@ -1,0 +1,78 @@
+from __future__ import annotations
+
+from gpp_stats.analytics import contributions as C
+
+
+def _part(doc_id=1, meeting="SA3#1-X", company="Huawei", country="China",
+          weight=1.0, clean=True, outcome="positive", typ="pCR", spec="33.501",
+          wis=("SCAS-1",), scas=True, **kw):
+    d = {"doc_id": doc_id, "meeting": meeting, "number": 1, "date": "2024-01-01",
+         "adhoc": False, "company": company, "company_key": company.lower(),
+         "country": country, "weight": weight, "clean": clean,
+         "outcome": outcome, "status": "approved", "type": typ,
+         "spec": spec, "wis": list(wis), "scas": scas,
+         "contact": "A", "contact_id": 1}
+    d.update(kw)
+    return d
+
+
+def test_totals_split_one_over_n():
+    parts = [_part(weight=0.5), _part(company="Ericsson", country="Sweden", weight=0.5)]
+    rows = C.totals(parts, "country")
+    assert {r["name"]: r["value"] for r in rows} == {"China": 0.5, "Sweden": 0.5}
+
+
+def test_totals_excludes_unresolved_and_unclean():
+    parts = [_part(country=None), _part(clean=False, weight=5)]
+    assert C.totals(parts, "country") == []
+
+
+def test_outcome_table_technical_only():
+    parts = [_part(outcome="positive"), _part(doc_id=2, outcome="negative"),
+             _part(doc_id=3, outcome="positive", typ="discussion")]
+    rows = C.outcome_table(parts, "country")
+    assert rows[0]["positive"] == 50.0 and rows[0]["negative"] == 50.0
+
+
+def test_concentration_series():
+    meta = C.MeetingMeta(label="SA3#1-X", date="2024-01-01", number=1, adhoc=False, file="x.xlsx")
+    parts = [_part(weight=3), _part(doc_id=2, company="Nokia", country="Finland", weight=1)]
+    rows = C.concentration_series(parts, [meta])
+    assert rows[0]["country_hhi"] == 0.625  # (3/4)^2 + (1/4)^2
+    assert rows[0]["docs"] == 4.0
+
+
+def test_cooperation_pairs_uses_doc_id():
+    data = C.ContributionData(parts=[
+        _part(doc_id=1, weight=0.5),
+        _part(doc_id=1, company="Ericsson", country="Sweden", weight=0.5),
+        _part(doc_id=2),  # solo China doc
+        _part(doc_id=3, company="Ericsson", country="Sweden"),
+    ])
+    rows = C.cooperation_pairs(data, "country")
+    assert len(rows) == 1 and rows[0]["docs"] == 1
+
+
+def test_portfolio_row_normalised():
+    parts = [_part(spec="33.501"), _part(doc_id=2, spec="33.102")]
+    rows, cols, _ = C.portfolio_table(parts, "country", "spec")
+    assert set(cols) == {"33.501", "33.102"}
+    assert rows[0]["33.501"] == 50.0
+
+
+def test_location_country():
+    assert C.location_country("Prague") == "Czechia"
+    assert C.location_country("Online") is None
+    assert C.location_country(None) is None
+
+
+def test_host_effect():
+    meta = C.MeetingMeta(label="SA3#129-Prague", date="2026-09-23", number=129, adhoc=False, file="x.xlsx")
+    data = C.ContributionData(
+        parts=[_part(meeting="SA3#129-Prague", company="Ericsson", country="Sweden"),
+               _part(doc_id=2, meeting="SA3#129-Prague", company="Acme", country="Czechia")],
+        meetings=[meta])
+    matched = {"SA3#129-Prague": {"location": "Prague", "online": 0, "type": "OR"}}
+    rows = C.host_effect(data, matched)
+    assert rows[0]["host_country"] == "Czechia"
+    assert rows[0]["local_doc_share_pct"] == 50.0

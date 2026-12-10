@@ -1,0 +1,19 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Login-gated portal data: fetch with your 3GPP account, never commit.
+# (see "Portal data" in README.md)
+cache/
+raw/
+db/
+*.xlsx
+
+# Generated charts/tables (regenerate with `stats.py all` / gpp_stats)
+out/
+/*.png
+/*.gif
+/*.txt
+!/requirements.txt
+resolve/review.csv

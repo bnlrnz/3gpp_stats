@@ -1,0 +1,10 @@
+pandas
+matplotlib
+openpyxl
+pillow
+# attendance/country statistics (gpp_stats)
+numpy
+requests
+keyring
+PyYAML
+pytest
