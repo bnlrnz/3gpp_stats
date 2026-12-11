@@ -20,8 +20,10 @@ let
     export GPPSTATS_DATA_DIR="${cfg.dataDir}"
     export GPPSTATS_RAW_DIR="${cfg.dataDir}/cache"
     export GPPSTATS_DB="${cfg.dataDir}/db/3gpp.sqlite"
-    export GPPSTATS_USER="$(cat ${cfg.portal.usernameFile})"
-    export GPPSTATS_PASSWORD="$(cat ${cfg.portal.passwordFile})"
+    ${lib.optionalString (cfg.portal.environmentFile == null) ''
+      export GPPSTATS_USER="$(cat ${cfg.portal.usernameFile})"
+      export GPPSTATS_PASSWORD="$(cat ${cfg.portal.passwordFile})"
+    ''}
     cd "${cfg.dataDir}"
     ${python}/bin/python3 -m gpp_stats fetch meetings --user "$GPPSTATS_USER" ${lib.optionalString cfg.fetch.refresh "--refresh"}
     ${python}/bin/python3 -m gpp_stats fetch participants --user "$GPPSTATS_USER" ${lib.optionalString cfg.fetch.refresh "--refresh"}
@@ -93,6 +95,15 @@ in
         default = null;
         description = "File containing the 3GPP portal password, e.g. a sops secret path.";
       };
+      environmentFile = lib.mkOption {
+        type = lib.types.nullOr lib.types.path;
+        default = null;
+        description = ''
+          Environment file with GPPSTATS_USER=… and GPPSTATS_PASSWORD=…
+          lines (a single sops secret, loaded via systemd EnvironmentFile).
+          Alternative to usernameFile + passwordFile.
+        '';
+      };
     };
 
     fetch = {
@@ -112,8 +123,10 @@ in
 
   config = lib.mkIf cfg.enable {
     assertions = lib.optional cfg.fetch.enable {
-      assertion = cfg.portal.usernameFile != null && cfg.portal.passwordFile != null;
-      message = "services.3gpp-stats.fetch requires portal.usernameFile and portal.passwordFile (e.g. sops secret paths).";
+      assertion =
+        cfg.portal.environmentFile != null
+        || (cfg.portal.usernameFile != null && cfg.portal.passwordFile != null);
+      message = "services.3gpp-stats.fetch requires portal.environmentFile or portal.usernameFile + portal.passwordFile (e.g. sops secret paths).";
     };
 
     users.users.${cfg.user} = lib.mkIf cfg.createUser {
@@ -138,6 +151,8 @@ in
       wants = [ "network-online.target" ];
       serviceConfig = {
         Type = "oneshot";
+        # Bootstrapping an empty portal cache takes ~1,450 requests.
+        TimeoutStartSec = "2h";
         User = cfg.user;
         Group = cfg.group;
         WorkingDirectory = cfg.dataDir;
@@ -148,6 +163,9 @@ in
         ProtectHome = true;
         ProtectSystem = "full";
         ReadWritePaths = [ cfg.dataDir ];
+      }
+      // lib.optionalAttrs (cfg.portal.environmentFile != null) {
+        EnvironmentFile = cfg.portal.environmentFile;
       };
     };
 
