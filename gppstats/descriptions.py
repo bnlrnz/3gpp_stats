@@ -43,94 +43,103 @@ import pandas as pd
 DESCRIPTIONS: dict[str, str] = {
     # --- static charts (one PNG per class, see STATIC_CHART_KEYS) ---
     "meetings": (
-        "Bar chart of the total number of contributions from the selected source "
-        "per SA3 meeting, in meeting order — shows contribution volume per meeting "
-        "and how it develops over time."
+        "Bar chart of contributions from the selected source per SA3 meeting, in meeting order. "
+        "Read: bar height = that meeting's output; sustained high bars = durable capacity, single "
+        "spikes = meeting-specific pushes (hosting, deadlines, agenda peaks). Compare neighbouring "
+        "meetings before calling a trend — one tall bar is an event, a rising run is a trend."
     ),
     "meetings-positive": (
-        "Bar chart of contributions from the selected source per SA3 meeting with "
-        "the positively decided contributions (approved, agreed, merged, endorsed) "
-        "overlaid as a narrower foreground bar — shows total volume and outcome "
-        "quality per meeting."
+        "Bar chart of contributions per SA3 meeting with positively decided ones (approved, agreed, "
+        "merged, endorsed) as yellow foreground bar; labels read positive/total. Read: total height "
+        "= volume, yellow share = success rate that meeting. Tall + mostly yellow = productive and "
+        "effective; tall + little yellow = volume that stalls in process. Outcomes are as recorded in "
+        "the TDoc list at export time, so recent meetings may still be pending."
     ),
     "spec": (
-        "Bar chart of contributions from the selected source grouped by 3GPP "
-        "specification (the Spec column, also matched in the title) — shows which "
-        "specifications the contributions address and how strongly."
+        "Bar chart of contributions by 3GPP specification (Spec column, also matched in the title). "
+        "Read: tallest bars = the specs this source invests in; a profile dominated by one spec is a "
+        "specialist, a flat spread a generalist. Caveat: title matching can count one document under "
+        "several specs, so bars need not sum to the document total."
     ),
     "wi": (
-        "Bar chart of contributions from the selected source grouped by related "
-        "work item — shows which work items the contributions target."
+        "Bar chart of contributions grouped by related work item. Read: tall bars = current work-item "
+        "commitments. Work items are short-lived, so read this as a snapshot of where effort sits now, "
+        "not as a ranking over time — for one meeting's focus use single-wi."
     ),
     "scas": (
-        "Bar chart of contributions to SCAS-related work items grouped by "
-        "contributing company/organisation (all sources) — shows who contributes "
-        "to SCAS work and in what volume."
+        "Bar chart of contributions to SCAS-related work items by contributor (all sources). Read: "
+        "bar length = who carries SCAS work and how much; locate the selected source's bar to see "
+        "its SCAS weight relative to the field. Only documents whose Related WIs match SCAS count."
     ),
     "delegate": (
-        "Bar chart of contributions per named BSI delegate (matched on the "
-        "Contact column, in a fixed delegate order) — shows how contributions "
-        "are distributed across the delegates."
+        "Bar chart of contributions per named BSI delegate (Contact column match, fixed order). "
+        "Read: distribution of drafting/coordination load across the named people — tall bars are "
+        "the usual contacts/authors. Documents whose Contact is nobody on the list are not shown, "
+        "so bars need not sum to the BSI total."
     ),
     "coop": (
-        "Bar chart of co-authored contributions from the selected source grouped "
-        "by cooperation partner (co-authors other than the selected source, "
-        "grouped per config) — shows who the selected source cooperates with."
+        "Bar chart of co-authored contributions by cooperation partner (co-authors in the Source cell "
+        "other than the selected source, aliases grouped per config; Huawei and HiSilicon separate). "
+        "Read: bar length = number of shared documents — the tallest bars are habitual allies, a long "
+        "tail of 1-2s is incidental co-authorship. This counts shared docs, not influence within them."
     ),
     # --- single-meeting charts (one file, see `stats.py single`) ---
     "single-wi": (
-        "Bar chart of contributions from the selected source in a single meeting, "
-        "grouped by related work item — shows the work-item focus of that one "
-        "meeting."
+        "Bar chart of the selected source's contributions in one meeting, grouped by work item "
+        "(clean only). Read: this meeting's work-item focus — tall bars are what this source pushed "
+        "that week. Compare across meetings (each file is separate) rather than over time in one chart."
     ),
     "single-agenda": (
-        "Bar chart of all documents in a single meeting grouped by agenda item "
-        "description — shows that meeting's topic distribution."
+        "Bar chart of all documents (every source) in one meeting, grouped by agenda item (clean "
+        "only). Read: the meeting's topic distribution — tall bars are the agenda items that consumed "
+        "the meeting. Only meaningful per meeting; agenda labels are not comparable as a time series."
     ),
     # --- animations (one GIF per chart key, "<key>_timeline.gif") ---
     "timeline": (
-        "Animated timeline (GIF), one frame per meeting in meeting order — shows "
-        "how the values evolve (or accumulate) meeting by meeting; categories, "
-        "colours and scale are held stable across frames unless the settings "
-        "say otherwise."
+        "Animated timeline (GIF), one frame per meeting. Read: in cumulative mode bars only grow "
+        "and the last frame is the all-time total — watch growth rates and overtakes, not just final "
+        "heights; in single mode each frame is that meeting alone. Categories, colours and the "
+        "y-scale are fixed from the final frame (unless settings say otherwise), and categories "
+        "beyond --top fold into 'Other' (coop: partners below 6 final docs). The sidecar lists "
+        "the exact settings and per-frame values."
     ),
     "meetings_timeline": (
-        "Animated timeline of the per-meeting bar chart: the bars for meetings "
-        "up to the current frame appear one meeting at a time (cumulative mode) "
-        "or only the current meeting is shown (single mode) — shows total "
-        "contribution volume building up over the meetings."
+        "Animated per-meeting volume chart: bars appear meeting by meeting (cumulative-reveal) or "
+        "one meeting at a time (single mode). Read: in reveal mode, watch the rhythm of new bars — "
+        "regular heights = steady output, late tall bars = recent surge. The final frame equals the "
+        "static meetings chart."
     ),
     "meetings-positive_timeline": (
-        "Animated timeline of the per-meeting positive-outcome chart: totals with "
-        "the positively decided share overlaid are revealed meeting by meeting "
-        "(cumulative) or shown per meeting (single) — shows volume and outcome "
-        "quality developing over time."
+        "Animated per-meeting chart with the positive-outcome share overlaid (yellow), revealed "
+        "meeting by meeting (cumulative) or per meeting (single). Read: meetings whose yellow share "
+        "holds up as volume grows are effective; a shrinking yellow fraction over time signals "
+        "stalling proposals even if counts rise."
     ),
     "spec_timeline": (
-        "Animated timeline of contributions per specification: bars grow meeting "
-        "by meeting (cumulative through the current meeting, or that meeting "
-        "only in single mode), with a stable category order and colours — shows "
-        "which specifications gain contributions over time."
+        "Animated contributions per specification, accumulating (or per meeting in single mode), "
+        "stable order/colours. Read: bars that keep growing are durable investments; bars that "
+        "plateau early were abandoned topics. Overtakes mark shifting priorities between specs."
     ),
     "wi_timeline": (
-        "Animated timeline of contributions per related work item, accumulating "
-        "(or per meeting in single mode) with stable order and colours — shows "
-        "work items gaining contributions over time."
+        "Animated contributions per work item, accumulating (or per meeting). Read: WIs appear, "
+        "grow and plateau as they live and die — a bar stopping is normal end-of-life, not lost "
+        "interest. Use single mode to see one meeting's WI load without accumulation hiding it."
     ),
     "scas_timeline": (
-        "Animated timeline of SCAS contributions per contributor, accumulating "
-        "(or per meeting in single mode) — shows each contributor's SCAS activity "
-        "building up over time."
+        "Animated SCAS contributions per contributor, accumulating (or per meeting). Read: who "
+        "builds sustained SCAS presence vs one-meeting appearances; overtakes show the SCAS "
+        "centre of gravity shifting between organisations."
     ),
     "delegate_timeline": (
-        "Animated timeline of contributions per delegate, accumulating (or per "
-        "meeting in single mode) — shows each delegate's contribution count "
-        "building up over time."
+        "Animated contributions per delegate, accumulating (or per meeting). Read: steadily "
+        "growing bars = continuous contributors; flat-then-jumping bars = occasional authors. "
+        "Only listed delegates appear — the chart tracks people, not total volume."
     ),
     "coop_timeline": (
-        "Animated timeline of co-authored contributions per cooperation partner, "
-        "accumulating (or per meeting in single mode) — shows cooperation "
-        "relationships and their volume developing over time."
+        "Animated co-authored contributions per cooperation partner, accumulating (or per "
+        "meeting); partners below 6 final docs fold into 'Other'. Read: partners whose bars keep "
+        "growing are durable alliances; a sudden new bar is a new partnership forming. The final "
+        "frame matches the static coop chart (plus the <6 tail in 'Other')."
     ),
 }
 

@@ -22,24 +22,127 @@ from .. import config
 from ..analytics import contributions as C
 
 DESCRIPTIONS = {
-    "country_contributions": "Bar chart of clean SA3 contributions by owner country (all sources, co-authored docs split 1/n, institutions excluded)",
-    "country_contributions_timeline": "Animated cumulative bar chart of clean SA3 contributions by owner country, one frame per meeting",
-    "country_leverage": "Contribution share vs confirmed face-to-face delegate share by country (diagonal = proportional voice)",
-    "country_outcomes": "Outcome mix (positive/pending/negative) of clean technical contributions by country",
-    "company_outcomes": "Outcome mix (positive/pending/negative) of clean technical contributions by company",
-    "contribution_concentration": "Per-meeting Herfindahl concentration and top shares of contributions (country and company), with attendance concentration",
-    "host_effect": "Share of contributions from the host country per meeting versus the non-host baseline",
-    "company_efficiency": "Clean contributions vs distinct face-to-face delegates by company (bubble = meetings attended)",
-    "country_spec_heatmap": "Row-normalised contribution mix by country and specification",
-    "company_spec_heatmap": "Row-normalised contribution mix by company and specification",
-    "country_wi_heatmap": "Row-normalised contribution mix by country and work item",
-    "company_wi_heatmap": "Row-normalised contribution mix by company and work item",
-    "country_cooperation": "Co-authorship lift heatmap between countries (clean documents)",
-    "company_cooperation": "Co-authorship lift heatmap between companies (clean documents)",
-    "presence_effect": "Per-meeting contribution volume and country concentration versus online participation share",
-    "rework_rate": "Revised (unclean) documents per clean document by company: process-cost signal of iteration intensity",
-    "company_lifecycle": "Per-meeting new and departing SA3-contributing companies (companies with at least 5 clean weighted docs) and active contributors",
-    "company_cross_group": "For top SA3 contributors: distinct other 3GPP working groups attended and distinct confirmed F2F people outside SA3",
+    "country_contributions": (
+        "Bar chart of clean SA3 contributions by owner country (all sources, co-authored docs split 1/n, "
+        "institutions excluded). Read: bar length = written input weight per country, i.e. who fills the "
+        "SA3 agenda. Longer = more agenda influence through documents (not attendance). Caveat: unresolved "
+        "companies and SDO/chair sources are excluded; see the sidecar for each country's share."
+    ),
+    "country_contributions_timeline": (
+        "Animated cumulative bar chart of clean SA3 contributions by owner country, one frame per meeting. "
+        "Read: bars only grow; the final frame is the all-time total. Watch for overtakes (rank changes), "
+        "late surges and countries that plateau after early dominance. Category order/colours are fixed "
+        "from the final totals so movement is comparable across frames."
+    ),
+    "country_leverage": (
+        "Scatter of contribution share (y) vs confirmed face-to-face delegate share (x) by country, "
+        "matched SA3 meetings only. Read: the dashed diagonal = voice proportional to presence. Above "
+        "the diagonal a country punches above its physical weight (many docs per delegate); below it, "
+        "presence-heavy but document-light. Distance from the diagonal, not just position, is the signal; "
+        "small countries swing most, so treat tiny shares cautiously."
+    ),
+    "country_outcomes": (
+        "100% stacked bars of outcome mix (positive/pending/negative) for clean technical contributions "
+        "by country. Read: the green share = fraction of technically-submitted docs ending approved/agreed/"
+        "merged/endorsed — a success-rate proxy, not volume (bar order is by volume). Long red = many "
+        "withdrawn/not-pursued docs; long orange = undecided/unfinished business. Compare countries of "
+        "similar volume; outcome also reflects topic contention, not only document quality."
+    ),
+    "company_outcomes": (
+        "100% stacked bars of outcome mix (positive/pending/negative) for clean technical contributions "
+        "by company. Read like country_outcomes: green share = success rate among technical docs, red = "
+        "rejection/withdrawal, orange = pending. A company high in the list with a long green bar is both "
+        "prolific and successful; a long orange bar points to contested or unfinished work items rather "
+        "than outright failure."
+    ),
+    "contribution_concentration": (
+        "Per-meeting concentration lines: HHI (top panel, 0-1) and top-5 share (bottom) of clean "
+        "contributions by country and by company, plus grey attendance-country HHI. Read: HHI near 1 = "
+        "one player dominates the meeting's input, near 0 = spread across many. Rising lines mean SA3 "
+        "input is consolidating into fewer hands; a gap between contribution HHI and attendance HHI "
+        "shows documents are more (or less) concentrated than the people in the room."
+    ),
+    "host_effect": (
+        "Bar per meeting: share of clean contributions coming from the host country, vs the dashed mean "
+        "local share; the sidecar also lists each country's global baseline share. Read: bars well above "
+        "both the mean line and that country's global share indicate a home-team boost (local firms "
+        "contribute more when SA3 meets at home). Meetings with unknown/online location are excluded — "
+        "check the sidecar count before comparing eras."
+    ),
+    "company_efficiency": (
+        "Scatter per company: clean contributions (y, weighted 1/n) vs distinct confirmed face-to-face "
+        "delegates summed per matched meeting (x); bubble size = meetings attended. Read: upper-left = "
+        "high written output per delegate (small expert teams that punch above their presence); "
+        "lower-right = large delegations with little per-capita output (presence without drafting). "
+        "Large bubbles are regulars; small bubbles far up are one-meeting bursts. Matched SA3 meetings "
+        "only — companies absent from the portal DB are missing, not zero."
+    ),
+    "country_spec_heatmap": (
+        "Heatmap of clean contributions by country (rows) and specification (columns), row-normalised to "
+        "% of the row's total. Read: bright cells = a country's specialisations (where an outsized share "
+        "of its own output goes); read across a row for its profile, down a column to see which countries "
+        "concentrate most on that spec. It shows relative focus, not volume — pair with "
+        "country_contributions for absolute weight."
+    ),
+    "company_spec_heatmap": (
+        "Heatmap of clean contributions by company (rows) and specification (columns), row-normalised to "
+        "% of the row's total. Read: bright cells = company specialisations; a row dominated by one spec "
+        "is a specialist, an even row a generalist. Down a column compares focus on a spec, not who "
+        "writes most on it — use the sidecar totals for volume."
+    ),
+    "country_wi_heatmap": (
+        "Heatmap of clean contributions by country (rows) and work item (columns), row-normalised to % "
+        "of the row's total. Read: bright cells = countries driving (or heavily engaged in) particular "
+        "WIs; useful for spotting ownership of short-lived items. Because WIs die quickly, treat isolated "
+        "bright cells as single-meeting campaigns unless the sidecar meetings confirm persistence."
+    ),
+    "company_wi_heatmap": (
+        "Heatmap of clean contributions by company (rows) and work item (columns), row-normalised to % "
+        "of the row's total. Read: bright cells = the WIs a company invests in; rows with one bright cell "
+        "are single-issue players, broad rows are portfolio contributors. As with the spec heatmap this "
+        "is focus (% of own output), not absolute volume."
+    ),
+    "country_cooperation": (
+        "Co-authorship lift heatmap between countries (clean docs): cell >1 = the pair co-authors more "
+        "often than expected from their individual volumes, <1 = less, diagonal ignored. Read: dark "
+        "off-diagonal cells are real alliances/blocs; pale cells are pairs that rarely write together "
+        "despite their size. Lift can spike for rare pairs — cross-check the doc counts in the sidecar "
+        "before calling something a bloc."
+    ),
+    "company_cooperation": (
+        "Co-authorship lift heatmap between companies (clean docs): cell >1 = co-author more than chance "
+        "given both volumes, <1 = less, diagonal ignored. Read: dark cells mark habitual co-authorship "
+        "partnerships; compare with the SA3-only coop chart, which shows raw counts for one selected "
+        "source. Rare pairs can show extreme lift on tiny counts — verify in the sidecar."
+    ),
+    "presence_effect": (
+        "Per matched meeting: bars = clean contribution volume (red bars = online meetings), line = "
+        "country concentration (HHI). Read: compare red vs ordinary bars — if online meetings keep "
+        "volume but the HHI line rises, remote participation narrows the contributor base to the big "
+        "players; if volume drops with stable HHI, remote mainly costs output, not diversity. Only "
+        "portal-matched meetings are shown."
+    ),
+    "rework_rate": (
+        "Horizontal bars: revised (unclean) docs per clean doc by company (companies with at least 10 "
+        "clean weighted docs). Read: 0.30 means ~30 revisions per 100 clean docs — an iteration/process-"
+        "cost signal, not a quality verdict. High values suggest contested topics, late editorial churn "
+        "or a fast-moving work item; low values suggest documents pass with few revisions. Compare "
+        "companies of similar volume (sidecar) — small denominators are filtered out."
+    ),
+    "company_lifecycle": (
+        "Grouped bars per meeting: green = companies contributing for the first time, red = companies "
+        "seen for the last time, blue line = active companies that meeting (only companies with at "
+        "least 5 clean weighted docs count). Read: green consistently above red = an expanding "
+        "contributor base; red spikes = exit waves. Caveat: the final meeting mechanically shows many "
+        "'departing' companies (their last appearance is the last meeting) — discount the last bar pair."
+    ),
+    "company_cross_group": (
+        "Bars for top SA3 contributors: distinct other 3GPP groups attended (confirmed F2F), annotated "
+        "with distinct people outside SA3 vs in SA3 and SA3 doc weight. Read: long bars = broad 3GPP "
+        "footprint (generalists present everywhere); short bars with high SA3 weight = SA3 specialists. "
+        "Compare the annotation: many people outside SA3 but few SA3 docs means the company's 3GPP "
+        "centre of gravity lies elsewhere. Attendance-side only — says nothing about their other-group docs."
+    ),
 }
 
 

@@ -26,31 +26,40 @@ from typing import Iterable, Mapping, Sequence
 # this tool can generate, keyed by the class name used in sidecar headers.
 CHART_DESCRIPTIONS: dict[str, str] = {
     "country_pie": (
-        "Delegate share by country as a pie — shows the largest contributing "
-        "countries and the others/unresolved remainder for the selected period"
+        "Delegate share by country as a pie for the selected basis/presence/period. "
+        "Read: slice size = that country's share of all delegates; big slices dominate the room, "
+        "the others/unresolved remainder shows how much is long tail vs unattributed. Pair with "
+        "the timeline for absolute numbers — a pie only ever shows relative share."
     ),
     "roles_pie": (
-        "Chair and vice-chair positions by country as paired pies — shows how "
-        "leadership roles are distributed across countries"
+        "Chair and vice-chair positions by country as paired pies. Read: compare the same slice "
+        "between the two pies — a country larger in leadership than in the delegate pie "
+        "(country_shares) is over-represented in roles relative to its presence; a country big in "
+        "attendance but absent here holds presence without formal leadership."
     ),
     "country_timeline": (
-        "Attendance over time for the top countries (smoothed) — shows "
-        "growth, face-to-face peaks and long-term trends per country"
+        "Attendance over time for the top countries (smoothed lines). Read: height = delegates per "
+        "period on the selected presence/basis; peaks are meeting seasons, sustained slopes are "
+        "growth/decline of a national contingent. Use the F2F-only vs F2F+remote variant (settings) "
+        "to separate physical presence from total engagement — the gap between them is the remote share."
     ),
     "animated_pie": (
-        "Animated pie of delegate share by country over successive periods — "
-        "shows how country shares evolve over time with fixed country order "
-        "and colours"
+        "Animated pie of delegate share by country over successive periods, fixed slice "
+        "order/colours. Read: slices that grow are gaining relative share even if all countries "
+        "grow absolutely — the pie always sums to 100%, so use the country timeline for absolute "
+        "headcounts and this for shifts in balance/overtakes."
     ),
     "group_bridges_heatmap": (
-        "Heatmap of distinct people attending pairs of working groups — "
-        "shows which groups share the same delegates and where cross-group "
-        "overlap is strongest"
+        "Heatmap of distinct people attending pairs of working groups. Read: bright off-diagonal "
+        "cells = large shared delegate pools (the same people carry both groups' work); the "
+        "diagonal is each group's own size. Bright bridges between otherwise distant groups flag "
+        "where expertise (or scheduling conflicts) transfers across 3GPP."
     ),
     "org_lift_heatmap": (
-        "Heatmap of organisation co-presence lift — shows which "
-        "organisations attend the same meetings more or less often than "
-        "expected by chance"
+        "Heatmap of organisation co-presence lift across meetings. Read: cell >1 = the pair attends "
+        "the same meetings more often than chance given their sizes, <1 = they tend to appear "
+        "separately; 1 is independence. Dark cells mark organisations that move in the same circles; "
+        "check counts in the sidecar — rare organisations can show extreme lift on few meetings."
     ),
 }
 
