@@ -368,6 +368,34 @@ python -m gpp_stats report animate --out out/country_shares_timeline_f2f.gif
 python -m gpp_stats graph report --out-dir out/graph/report
 ```
 
+On NixOS, the flake's `nixosModules.default` (`services.3gpp-stats`)
+provisions the writable data plane (`dataDir` with `cache/`, `db/`, seeded
+`meetings.toml`) and an optional `3gpp-stats-fetch` timer that runs the
+fetch + ingest pipeline above with credentials read from files (typically
+sops secrets):
+
+```nix
+{
+  services."3gpp-stats" = {
+    enable = true;
+    dataDir = "/var/lib/3gpp-stats";
+    portal = {
+      usernameFile = config.sops.secrets.gppstats-username.path;
+      passwordFile = config.sops.secrets.gppstats-password.path;
+    };
+    fetch = {
+      enable = true;
+      interval = "weekly";
+    };
+  };
+}
+```
+
+Seed `TDoc_List_Meeting_*.xlsx` into `dataDir` once; generation commands
+never fetch portal data. Consumers (e.g. the 3GPP Hub) should use the
+flake's `stats` package (source tree under `share/3gpp-stats`) with the
+default python package as interpreter and `dataDir` as the tool data dir.
+
 Use `--no-fetch` on `run` to work purely from `cache/`. (`run` renders only
 the country/role shares; for everything — shares, both attendance
 timelines (F2F only and F2F+remote), both animated pies, the graph report

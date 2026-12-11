@@ -30,10 +30,42 @@
             keyring
             pyyaml
           ]);
+
+          # Source tree in the read-only store: stats.py with cwd here and
+          # the flake's python env as interpreter. Data files (meeting
+          # spreadsheets, portal cache, country DB) are gitignored and
+          # live in a writable data dir instead — see nixosModules.default.
+          stats = pkgs.stdenv.mkDerivation {
+            pname = "3gpp-stats";
+            version = "0.1.0";
+            src = self;
+
+            nativeBuildInputs = [ pkgs.makeWrapper ];
+
+            dontConfigure = true;
+            dontBuild = true;
+
+            installPhase = ''
+              runHook preInstall
+              mkdir -p $out/share/3gpp-stats $out/bin
+              cp -r stats.py gppstats gpp_stats config meetings.toml $out/share/3gpp-stats/
+              makeWrapper ${python}/bin/python3 $out/bin/3gpp-stats \
+                --add-flags "$out/share/3gpp-stats/stats.py" \
+                --chdir "$out/share/3gpp-stats" \
+                --set PYTHONPATH "$out/share/3gpp-stats"
+              runHook postInstall
+            '';
+
+            meta = {
+              description = "3GPP SA3 contribution and attendance/country statistics (source tree)";
+              mainProgram = "3gpp-stats";
+              platforms = systems;
+            };
+          };
         in
         {
           default = python;
-          inherit python;
+          inherit python stats;
         }
       );
 
@@ -90,6 +122,8 @@
           '';
         }
       );
+
+      nixosModules.default = import ./nix/module.nix { inherit self; };
 
       formatter = forAllSystems (system: pkgs: pkgs.nixfmt);
     };
