@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import io
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from pathlib import Path
 
 import matplotlib
@@ -446,13 +447,23 @@ def _heatmap(data, row_by, col, out_name, chart_class, out_dir, top_rows=15, top
     return out
 
 
+def _lift_nodes(node_docs: Counter, top: int, forced: Iterable[str] = ()) -> list:
+    """Top-``top`` nodes by co-authored docs, plus any forced nodes present
+    (used to always include BSI in the company heatmap)."""
+    nodes = [k for k, _ in node_docs.most_common(top)]
+    for key in forced:
+        if key in node_docs and key not in nodes:
+            nodes.append(key)
+    return nodes
+
+
 def _lift_heatmap(data, by, out_name, chart_class, out_dir, top=15):
     pairs = C.cooperation_pairs(data, by)
     # node ranking by total co-authored docs
     node_docs: Counter = Counter()
     for r in pairs:
         node_docs[r["a"]] += r["docs"]; node_docs[r["b"]] += r["docs"]
-    nodes = [k for k, _ in node_docs.most_common(top)]
+    nodes = _lift_nodes(node_docs, top, forced=("bsi",) if by == "company" else ())
     names = nodes
     if by == "company":
         nm = C.company_display_names(data.parts)

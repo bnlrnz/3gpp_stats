@@ -118,3 +118,18 @@ def test_lifecycle_series_threshold():
     assert rows[0]["new_companies"] == 1 and rows[0]["departing_companies"] == 1
     assert rows[1]["new_companies"] == 1 and rows[1]["active_companies"] == 1
     assert rows[0]["eligible_companies"] == 2
+
+
+def test_lift_nodes_forces_bsi():
+    from collections import Counter
+
+    from gpp_stats.render.contributions import _lift_nodes
+
+    docs = Counter({f"c{i}": 100 - i for i in range(20)})
+    docs["bsi"] = 50
+    nodes = _lift_nodes(docs, 15, forced=("bsi",))
+    assert len(nodes) == 16 and nodes[-1] == "bsi"
+    # Already in top / absent: unchanged (no duplicate).
+    wide = _lift_nodes(docs, 25, forced=("bsi",))
+    assert len(wide) == 21 and wide.count("bsi") == 1
+    assert "bsi" not in _lift_nodes(Counter({"a": 1}), 15, forced=("bsi",))
