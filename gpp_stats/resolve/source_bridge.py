@@ -17,8 +17,8 @@ to ``1/len(parts)``.
 and portal attendance org names: variants of the same company render
 identical (see its docstring). It is deliberately distinct from
 ``OrgInfo.canonical``, which preserves the part's own display form
-(``HiSilicon`` stays ``HiSilicon`` even though its company key is
-``huawei``).
+(``HiSilicon`` stays ``HiSilicon`` and keys to ``hisilicon`` --
+Huawei and HiSilicon are separate entities).
 
 Canonical display name: the stripped original part, preserving its
 casing (``HiSilicon`` stays ``HiSilicon``, unlike a title-cased seed
@@ -71,6 +71,7 @@ _GROUP_CODE_RE = re.compile(r"^(SA|TSG|WG|RAN|CT)\d*(\s|$)", re.IGNORECASE)
 # (normalize_name turns "ITU-T" into "itu t"). These are institutions
 # even where the seed lists them with country "International".
 _INSTITUTION_NAMES = {
+    "ietf", "gcf", "sa3 li", "not treated",
     "mcc",
     "mobile competence centre",
     "mobile competence center",
@@ -101,10 +102,20 @@ _INSTITUTION_PREFIXES = (
 
 # Grouping aliases applied in company_key: subsidiary/parent and
 # variant names that the seed lists (or would list) under distinct
-# keys but that denote one company. HiSilicon is Huawei's silicon
-# subsidiary; the BSI variants are one German federal office.
+# keys but that denote one company. Note Huawei and HiSilicon are
+# deliberately NOT aliased: related, but handled as separate entities.
+# The BSI variants are one German federal office.
 _GROUP_ALIASES = {
-    "hisilicon": "huawei",
+    "docomo": "ntt docomo",
+    "xidian": "xidian university",
+    "pml": "purple mountain laboratories",
+    "home offi": "home office",
+    "tim": "telecom italia",
+    "telecom italia mobile": "telecom italia",
+    "charter": "charter communications",
+    "china telecommunications": "china telecom",
+    "china telecommunications corp": "china telecom",
+    "china telecomunication corp": "china telecom",
     "bsi de": "bsi",
     "bsi germany": "bsi",
     "federal office for information security bsi": "bsi",
@@ -128,6 +139,15 @@ def _is_legal_fragment(fragment: str) -> bool:
     return bool(tokens) and all(t in _LEGAL_SUFFIX_TOKENS for t in tokens)
 
 
+# A lone geographic fragment after a company name belongs to that
+# company ("InterDigital, Europe, Ltd."), not to a phantom "Europe".
+_GEOGRAPHIC_FRAGMENTS = {"europe", "international", "global", "worldwide"}
+
+# Source cells sometimes contain a bare TDoc number instead of a
+# company ("C4-224418", "S2-2306210"): junk, never an organisation.
+_TDOC_JUNK_RE = re.compile(r"^[A-Za-z]+[0-9]+-[0-9]+$")
+
+
 def split_sources(raw: str | None) -> list[str]:
     """Split a TDoc Source cell into individual organisations.
 
@@ -140,6 +160,13 @@ def split_sources(raw: str | None) -> list[str]:
     text = str(raw).strip()
     if not text:
         return []
+    # Bracket annotations ("Ericsson [was: ...]", "[Rapporteur]",
+    # "[OPPO, CATT]") are not organisations: drop "[was: ...]" spans
+    # and remaining brackets, and unwrap "Rapporteur (Orange)".
+    text = re.sub(r"\[was:[^\]]*\]", "", text, flags=re.I)
+    text = re.sub(r"rapporteurs?\s*\(([^)]*)\)", r"\1", text, flags=re.I)
+    text = re.sub(r"\[\s*rapporteurs?\s*\]", "", text, flags=re.I)
+    text = text.replace("[", "").replace("]", "")
 
     fragments: list[str] = []
     depth = 0
@@ -161,7 +188,8 @@ def split_sources(raw: str | None) -> list[str]:
         fragment = fragment.strip()
         if not fragment:
             continue
-        if parts and _is_legal_fragment(fragment):
+        if parts and (_is_legal_fragment(fragment)
+                      or normalize_name(fragment) in _GEOGRAPHIC_FRAGMENTS):
             parts[-1] = f"{parts[-1]}, {fragment}"
         else:
             parts.append(fragment)
@@ -187,6 +215,16 @@ def _canonical(part: str, key: str | None) -> str:
 
 
 def _is_institution(part: str) -> bool:
+    if _TDOC_JUNK_RE.match(part.strip()):
+        return True
+    normalized = normalize_name(part)
+    if normalized.startswith("rapporteur"):
+        return True
+    if normalized == "ietf" or normalized.startswith("ietf "):
+        return True
+    # Compressed TDoc numbers without a dash ("S3I230421", "RP242389").
+    if re.fullmatch(r"[a-z]{2,4}[0-9]{5,}", normalized):
+        return True
     if _FUNCTIONAL_RE.search(part) or _GROUP_CODE_RE.match(part.strip()):
         return True
     normalized = normalize_name(part)
@@ -227,9 +265,10 @@ def company_key(part: str) -> str:
     with :func:`split_sources` first) and portal attendance org names.
     Steps, on the normalised name:
 
-    1. explicit grouping aliases (``hisilicon`` -> ``huawei``; the
-       ``bsi (de)`` / ``bsi (germany)`` / Federal Office for
-       Information Security variants -> ``bsi``);
+    1. explicit grouping aliases (the ``bsi (de)`` / ``bsi (germany)``
+       / Federal Office for Information Security variants -> ``bsi``;
+       ``docomo`` -> ``ntt docomo``; ``china telecommunications`` ->
+       ``china telecom``);
     2. the first :func:`gpp_stats.resolve.ownership._candidates`
        prefix present in ``seed_normalized()`` (legal/geographic
        suffixes dropped), mapped through the same aliases;

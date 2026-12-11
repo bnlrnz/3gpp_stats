@@ -334,6 +334,8 @@ def _render_countries(out: Path, quiet: bool, data_dir: Path | None = None,
     try:
         matched = contrib_analytics.match_attendance_meetings(con, data.meetings)
         att = contrib_analytics.attendance_tables(con, matched) if matched else None
+        if att is not None:
+            att["cross_group"] = contrib_analytics.cross_group_footprint(data.parts, con)
         contrib_render.render_all(data, att, out)
     finally:
         con.close()

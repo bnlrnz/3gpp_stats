@@ -7,7 +7,7 @@ import re
 _QUALIFIERS = [
     r"\s+(germany|india|uk|france|us|united states|china|japan|korea|sweden|finland).*$",
     r"\s+(r&d|research|institute|lab|limited|ltd|inc|corporation|corp|co\.?|company|gmbh|ag|se|plc|oy).*$",
-    r"\s+(communications|telecom|mobile|electronics|technologies|technology).*$",
+    r"\s+(communications|telecommunications|telecom|mobile|electronics|technologies|technology).*$",
 ]
 
 

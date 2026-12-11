@@ -1,4 +1,4 @@
-"""Contribution charts (A/B/C/D/E/F/G/H/L) with same-stem .txt sidecars.
+"""Contribution charts (A/B/C/D/E/F/G/H/L, plus I/J/K) with same-stem .txt sidecars.
 
 All counts come from ``analytics.contributions``; this module only draws.
 Sidecar format matches ``gppstats.descriptions`` (commented CSV, no
@@ -37,6 +37,9 @@ DESCRIPTIONS = {
     "country_cooperation": "Co-authorship lift heatmap between countries (clean documents)",
     "company_cooperation": "Co-authorship lift heatmap between companies (clean documents)",
     "presence_effect": "Per-meeting contribution volume and country concentration versus online participation share",
+    "rework_rate": "Revised (unclean) documents per clean document by company: process-cost signal of iteration intensity",
+    "company_lifecycle": "Per-meeting new and departing SA3-contributing companies (companies with at least 5 clean weighted docs) and active contributors",
+    "company_cross_group": "For top SA3 contributors: distinct other 3GPP working groups attended and distinct confirmed F2F people outside SA3",
 }
 
 
@@ -291,9 +294,7 @@ def company_efficiency_chart(data, att, out_dir, top=25):
     for lab, counts in att["by_meeting_company_people"].items():
         for k, n in counts.items():
             people[k] += n; meetings_seen[k].add(lab)
-    names = {}
-    for p in data.parts:
-        names[p["company_key"]] = p["company"]
+    names = C.company_display_names(data.parts)
     for k, c in att["company_country"].items():
         names.setdefault(k, k)
     keys = sorted(set(contrib) | set(people), key=lambda k: -(contrib.get(k, 0) + people.get(k, 0)))[:top]
@@ -351,9 +352,7 @@ def _lift_heatmap(data, by, out_name, chart_class, out_dir, top=15):
     nodes = [k for k, _ in node_docs.most_common(top)]
     names = nodes
     if by == "company":
-        nm = {}
-        for p in data.parts:
-            nm[p["company_key"]] = p["company"]
+        nm = C.company_display_names(data.parts)
         names = [nm.get(k, k) for k in nodes]
     idx = {k: i for i, k in enumerate(nodes)}
     matrix = [[0.0] * len(nodes) for _ in nodes]
@@ -419,6 +418,77 @@ def presence_effect_chart(data, att, out_dir):
     return out
 
 
+def rework_chart(data, out_dir, min_clean=10.0, top=25):
+    rows = C.rework_table(data.parts, "company", min_clean=min_clean, top=top)
+    rows = list(reversed(rows))
+    out = Path(out_dir) / "rework_rate.png"
+    return _bar(rows, [r["name"] for r in rows], [r["ratio"] or 0 for r in rows],
+                "Rework intensity by company\n(revised docs per clean doc, all sources, 1/n split)",
+                "Revised per clean doc", "Company", out, "rework_rate",
+                {"min_clean": min_clean, "top": top, "dpi": 150, "figsize": "13x6"},
+                ["key", "name", "country", "clean", "revised", "total", "ratio"],
+                [{"key": r["key"], "name": r["name"], "country": r["country"],
+                  "clean": r["clean"], "revised": r["revised"], "total": r["total"],
+                  "ratio": r["ratio"]} for r in rows])
+
+
+def lifecycle_chart(data, out_dir, min_docs=5.0):
+    rows = C.lifecycle_series(data.parts, data.meetings, min_docs=min_docs)
+    fig, ax = plt.subplots(figsize=(13, 6))
+    x = list(range(len(rows)))
+    ax.bar([i - 0.2 for i in x], [r["new_companies"] for r in rows], width=0.4,
+           color="#2ca02c", label="new companies")
+    ax.bar([i + 0.2 for i in x], [r["departing_companies"] for r in rows], width=0.4,
+           color="#d62728", label="departing (last seen)")
+    ax2 = ax.twinx()
+    ax2.plot(x, [r["active_companies"] for r in rows], color="#4C78A8",
+             marker="o", label="active companies")
+    ax.set_xticks(x)
+    ax.set_xticklabels([r["meeting"] for r in rows], rotation=90, fontsize=7)
+    ax.set_ylabel("Companies entering / leaving")
+    ax2.set_ylabel("Active companies")
+    ax.set_title(f"SA3 contributor lifecycle\n(companies with >= {min_docs:g} clean weighted docs)")
+    ax.grid(axis="y", alpha=0.25)
+    lines, labels_ax = ax.get_legend_handles_labels()
+    lines2, labels2 = ax2.get_legend_handles_labels()
+    ax.legend(lines + lines2, labels_ax + labels2, loc="upper left")
+    out = Path(out_dir) / "company_lifecycle.png"
+    fig.savefig(out, dpi=150, bbox_inches="tight"); plt.close(fig)
+    write_sidecar(out, "company_lifecycle",
+                  {"min_docs": min_docs, "dpi": 150, "figsize": "13x6"},
+                  ["meeting", "date", "active_companies", "within_span",
+                   "new_companies", "departing_companies", "eligible_companies"], rows)
+    return out
+
+
+def cross_group_chart(rows, out_dir):
+    rows = list(rows)
+    out = Path(out_dir) / "company_cross_group.png"
+    names = [r["name"] for r in rows]
+    fig, ax = plt.subplots(figsize=(13, 6))
+    y = range(len(names))
+    ax.barh(list(y), [r["other_groups"] for r in rows], color="#4C78A8")
+    ax.set_yticks(list(y)); ax.set_yticklabels(names, fontsize=9)
+    ax.invert_yaxis()
+    for i, r in enumerate(rows):
+        ax.text(r["other_groups"], i,
+                f" {r['other_groups']} groups, {r['other_people']} people "
+                f"(SA3: {r['sa3_people']} people, {r['sa3_weight']:g} docs)",
+                va="center", fontsize=9)
+    ax.set_xlabel("Distinct other 3GPP groups attended (confirmed F2F)")
+    ax.set_ylabel("Company (top SA3 contributors)")
+    ax.set_title("Cross-group footprint of top SA3 contributors\n"
+                 "attendance outside SA3, same presence basis as other charts")
+    ax.set_xlim(0, (max((r["other_groups"] for r in rows), default=1) * 1.6))
+    ax.grid(axis="x", alpha=0.25)
+    fig.savefig(out, dpi=150, bbox_inches="tight"); plt.close(fig)
+    write_sidecar(out, "company_cross_group",
+                  {"presence": "confirmed_f2f", "dpi": 150, "figsize": "13x6"},
+                  ["key", "name", "country", "sa3_weight", "other_groups",
+                   "other_people", "sa3_people"], rows)
+    return out
+
+
 def render_all(data, att, out_dir: str | Path) -> list[Path]:
     out_dir = Path(out_dir); out_dir.mkdir(parents=True, exist_ok=True)
     paths = [
@@ -433,7 +503,11 @@ def render_all(data, att, out_dir: str | Path) -> list[Path]:
         _heatmap(data, "company", "wi", "company_wi_heatmap.png", "company_wi_heatmap", out_dir),
         _lift_heatmap(data, "country", "country_cooperation.png", "country_cooperation", out_dir),
         _lift_heatmap(data, "company", "company_cooperation.png", "company_cooperation", out_dir),
+        rework_chart(data, out_dir),
+        lifecycle_chart(data, out_dir),
     ]
+    if att and att.get("cross_group") is not None:
+        paths.append(cross_group_chart(att["cross_group"], out_dir))
     if att:
         paths += [
             country_leverage(data, att, out_dir),

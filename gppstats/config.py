@@ -67,7 +67,6 @@ COOP_GROUPING = {
     ],
     "Philips": ["Philips", "Philips International B.V."],
     "Home Office": ["Home Offi", "Home Office", "UK Home Office"],
-    "Huawei": ["Huawei", "HiSilicon", "Hisilicon", "Huawei; HiSilicon"],
     "ZTE": ["ZTE", "ZTE Corporation"],
     "Telecom Italia": ["Telecom Italia", "Telecom Italia Mobile"],
     "NTT Docomo": ["NTT Docomo", "NTT DOCOMO"],

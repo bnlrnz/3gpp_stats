@@ -392,6 +392,18 @@ into the output directory (or call `render_all` directly).
 | `country_wi_heatmap.png`, `company_wi_heatmap.png` | Row-normalised WI mix per country/company |
 | `country_cooperation.png`, `company_cooperation.png` | Co-authorship lift heatmaps (clean documents) |
 | `presence_effect.png` | Contributions and country concentration per meeting, online meetings highlighted |
+| `rework_rate.png` | Revised (unclean) docs per clean doc by company (companies with ≥10 clean weighted docs) |
+| `company_lifecycle.png` | New / departing / active SA3-contributing companies per meeting (companies with ≥5 clean weighted docs) |
+| `company_cross_group.png` | Top SA3 contributors vs attendance in other 3GPP groups (distinct groups and confirmed F2F people outside SA3) |
+
+Company display names are stable per company key
+(`company_display_names`: exact-normalised spelling, else `base_name`
+match, else shortest), so e.g. `huawei` renders “Huawei” and the
+separate `hisilicon` entity renders “HiSilicon”. Source junk (bare
+TDoc numbers like `C4-224418`, status text, rapporteur wrappers) is
+classified as institution/junk in the bridge and excluded; unresolved
+companies stay unresolved (no guessing) with their weight reported in
+the sidecars.
 
 Attendance-side charts match SA3 registry meetings to portal meetings by
 number (`SA3#129` in the portal title); meetings not yet in the portal DB

@@ -26,6 +26,7 @@ from pathlib import Path
 import pandas as pd
 
 from .. import config
+from ..resolve.entities import base_name, normalize_name
 from ..resolve.source_bridge import company_key, resolve_sources
 
 POSITIVE = ("approved", "agreed", "merged", "endorsed")
@@ -302,12 +303,37 @@ def _select(parts, clean_only=True, technical_only=False, meeting_labels=None):
     return out
 
 
+def company_display_names(parts) -> dict[str, str]:
+    """Stable display name per company key.
+
+    Preference: a raw spelling whose normalised form equals the key
+    (``Huawei`` for ``huawei``, ``OPPO`` for ``oppo``), else one whose
+    ``base_name`` equals the key (``Qualcomm Incorporated`` variants
+    resolved by key), else the shortest spelling. Ties by frequency,
+    then alphabetically. Deterministic regardless of part order.
+    """
+    by_key: dict[str, Counter] = defaultdict(Counter)
+    for p in parts:
+        by_key[p["company_key"]][p["company"]] += 1
+    out: dict[str, str] = {}
+    for key, counter in by_key.items():
+        exact = [r for r in counter if normalize_name(r) == key]
+        based = [r for r in counter if base_name(r) == key]
+        if exact or based:
+            pool = exact or based
+            out[key] = sorted(pool, key=lambda r: (-counter[r], len(r), r))[0]
+        else:
+            out[key] = sorted(counter, key=lambda r: (len(r), -counter[r], r))[0]
+    return out
+
+
 def totals(parts, by: str, clean_only=True, technical_only=False,
            meeting_labels=None) -> list[dict]:
     """Weighted totals grouped by 'country' or 'company_key'/'company'."""
     sel = _select(parts, clean_only, technical_only, meeting_labels)
     agg: Counter = Counter()
     names: dict[str, str] = {}
+    display = company_display_names(sel) if by == "company" else {}
     for p in sel:
         if by == "country":
             if p["country"] is None:
@@ -316,7 +342,7 @@ def totals(parts, by: str, clean_only=True, technical_only=False,
             names[p["country"]] = p["country"]
         elif by == "company":
             agg[p["company_key"]] += p["weight"]
-            names[p["company_key"]] = p["company"]
+            names[p["company_key"]] = display.get(p["company_key"], p["company"])
         else:
             raise ValueError(by)
     return [{"key": k, "name": names[k], "value": round(v, 3)}
@@ -329,6 +355,7 @@ def outcome_table(parts, by: str, top: int = 15) -> list[dict]:
     buckets = ("positive", "pending", "negative")
     agg: dict[str, Counter] = defaultdict(Counter)
     names: dict[str, str] = {}
+    display = company_display_names(sel)
     for p in sel:
         if p["outcome"] not in buckets:
             continue
@@ -339,7 +366,7 @@ def outcome_table(parts, by: str, top: int = 15) -> list[dict]:
         else:
             key = p["company_key"]
         agg[key][p["outcome"]] += p["weight"]
-        names[key] = p["country"] if by == "country" else p["company"]
+        names[key] = p["country"] if by == "country" else display.get(key, p["company"])
     ranked = sorted(agg, key=lambda k: -sum(agg[k].values()))[:top]
     rows = []
     for k in ranked:
@@ -398,6 +425,7 @@ def portfolio_table(parts, row_by: str, col: str, top_rows: int = 15,
     sel = _select(parts, clean_only=True)
     cell: dict[tuple[str, str], Counter] = defaultdict(Counter)
     row_names: dict[str, str] = {}
+    display = company_display_names(sel)
     col_totals: Counter = Counter()
     for p in sel:
         if row_by == "country":
@@ -411,7 +439,7 @@ def portfolio_table(parts, row_by: str, col: str, top_rows: int = 15,
         for c in cols:
             cell[rk][c] += p["weight"]
             col_totals[c] += p["weight"]
-        row_names[rk] = p["country"] if row_by == "country" else p["company"]
+        row_names[rk] = p["country"] if row_by == "country" else display.get(rk, p["company"])
     ranked_rows = sorted(cell, key=lambda k: -sum(cell[k].values()))[:top_rows]
     cols = [c for c, _ in col_totals.most_common(top_cols)]
     rows = []
@@ -455,6 +483,139 @@ def cooperation_pairs(data: ContributionData, by: str) -> list[dict]:
         rows.append({"a": a, "b": b, "docs": c, "lift": round(lift, 2),
                      "meetings_a": presence[a], "meetings_b": presence[b]})
     rows.sort(key=lambda r: -r["lift"])
+    return rows
+
+
+def rework_table(parts, by: str = "company", min_clean: float = 10.0,
+                 top: int = 25) -> list[dict]:
+    """Revision intensity: revised weight per clean weight, per company/country.
+
+    ``ratio = (total - clean) / clean`` over all documents (1/n split).
+    Companies below ``min_clean`` clean weighted docs are excluded.
+    """
+    agg: dict[str, dict] = {}
+    display = company_display_names(parts)
+    for p in parts:
+        if by == "country":
+            if p["country"] is None:
+                continue
+            key = p["country"]
+        else:
+            key = p["company_key"]
+        row = agg.setdefault(key, {"clean": 0.0, "total": 0.0,
+                                   "country": p["country"]})
+        row["total"] += p["weight"]
+        if p["clean"]:
+            row["clean"] += p["weight"]
+    rows = []
+    for key, r in agg.items():
+        if r["clean"] < min_clean:
+            continue
+        rows.append({
+            "key": key,
+            "name": key if by == "country" else display.get(key, key),
+            "country": r["country"] or "",
+            "clean": round(r["clean"], 2),
+            "revised": round(r["total"] - r["clean"], 2),
+            "total": round(r["total"], 2),
+            "ratio": round((r["total"] - r["clean"]) / r["clean"], 3) if r["clean"] else None,
+        })
+    rows.sort(key=lambda r: (-(r["ratio"] or 0), -r["clean"]))
+    return rows[:top]
+
+
+def lifecycle_series(parts, meetings: list[MeetingMeta],
+                     min_docs: float = 5.0) -> list[dict]:
+    """Per-meeting company entry/exit counts (clean docs only).
+
+    Companies with less than ``min_docs`` total clean weighted docs are
+    ignored entirely, so one-off Source strings do not count as
+    entries/exits. ``departing`` = eligible companies whose last
+    contribution meeting is this meeting.
+    """
+    totals_w: Counter = Counter()
+    span: dict[str, list[int]] = {}
+    order = {m.label: i for i, m in enumerate(meetings)}
+    for p in parts:
+        if not p["clean"] or p["meeting"] not in order:
+            continue
+        k = p["company_key"]
+        totals_w[k] += p["weight"]
+        i = order[p["meeting"]]
+        if k in span:
+            span[k][0] = min(span[k][0], i)
+            span[k][1] = max(span[k][1], i)
+        else:
+            span[k] = [i, i]
+    eligible = {k for k, w in totals_w.items() if w >= min_docs}
+    rows = []
+    for i, meta in enumerate(meetings):
+        active = sum(1 for k in eligible if span[k][0] <= i <= span[k][1])
+        # "active" here means within first..last span; also count present:
+        present = {p["company_key"] for p in parts
+                   if p["clean"] and p["meeting"] == meta.label} & eligible
+        rows.append({
+            "meeting": meta.label,
+            "date": meta.date or "",
+            "active_companies": len(present),
+            "within_span": active,
+            "new_companies": sum(1 for k in eligible if span[k][0] == i),
+            "departing_companies": sum(1 for k in eligible if span[k][1] == i),
+            "eligible_companies": len(eligible),
+        })
+    return rows
+
+
+def cross_group_footprint(parts, con: sqlite3.Connection, top: int = 20,
+                          presence: str = "confirmed_f2f") -> list[dict]:
+    """SA3 contribution weight vs attendance in other 3GPP groups.
+
+    For the top SA3-contributing companies (clean, 1/n): distinct other
+    groups attended and distinct people present outside SA3, plus the
+    SA3 people count for comparison. Presence basis follows A-H.
+    """
+    from .aggregates import _PRESENCE_SQL
+
+    frag = _PRESENCE_SQL.get(presence)
+    presence_sql = f"AND {frag}" if frag else ""
+    display = company_display_names(parts)
+    weights: Counter = Counter()
+    countries: dict[str, str] = {}
+    for p in parts:
+        if p["clean"]:
+            weights[p["company_key"]] += p["weight"]
+            countries.setdefault(p["company_key"], p["country"] or "")
+    org_ids: dict[str, list[int]] = defaultdict(list)
+    for org_id, org in con.execute("SELECT org_id, canonical_name FROM org"):
+        org_ids[company_key(org)].append(org_id)
+
+    rows = []
+    for key, w in weights.most_common():
+        if len(rows) >= top:
+            break
+        ids = org_ids.get(key) or []
+        if not ids:
+            continue
+        placeholders = ",".join("?" * len(ids))
+        groups, people = con.execute(f"""
+            SELECT COUNT(DISTINCT m.group_code), COUNT(DISTINCT a.person_id)
+            FROM attendance a JOIN meeting m ON m.meeting_id = a.meeting_id
+            WHERE a.hiring_org_id IN ({placeholders})
+              AND m.group_code <> 'SA3' AND m.cancelled = 0 {presence_sql}""", ids).fetchone()
+        _, sa3_people = con.execute(f"""
+            SELECT COUNT(DISTINCT m.group_code), COUNT(DISTINCT a.person_id)
+            FROM attendance a JOIN meeting m ON m.meeting_id = a.meeting_id
+            WHERE a.hiring_org_id IN ({placeholders})
+              AND m.group_code = 'SA3' AND m.cancelled = 0 {presence_sql}""", ids).fetchone()
+        rows.append({
+            "key": key,
+            "name": display.get(key, key),
+            "country": countries.get(key, ""),
+            "sa3_weight": round(w, 1),
+            "other_groups": groups or 0,
+            "other_people": people or 0,
+            "sa3_people": sa3_people or 0,
+        })
     return rows
 
 

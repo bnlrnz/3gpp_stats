@@ -134,7 +134,7 @@ def compute_meeting(df: pd.DataFrame, unclean: bool, source_regex: str) -> Meeti
     coop_raw: dict[str, int] = {}
     for source_name in _text(df.loc[source, "Source"]):
         source_name = source_name.replace("Nokia, Nokia Shanghai Bell", "Nokia")
-        source_name = source_name.replace("Huawei, HiSilicon", "Huawei")
+        # Huawei and HiSilicon stay separate partners (no collapse).
         # split_sources splits only on commas/semicolons outside
         # parentheses and merges legal-suffix fragments ("Inc", "Ltd.",
         # ...) back onto the previous organisation.

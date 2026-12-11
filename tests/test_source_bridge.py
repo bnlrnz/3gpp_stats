@@ -157,15 +157,15 @@ def test_classify_empty_part():
 
 # --- company_key ----------------------------------------------------------
 
-def test_company_key_huawei_hisilicon_parts_both_huawei():
+def test_company_key_huawei_hisilicon_separate_entities():
     parts = split_sources("Huawei, HiSilicon")
-    assert [company_key(p) for p in parts] == ["huawei", "huawei"]
+    assert [company_key(p) for p in parts] == ["huawei", "hisilicon"]
 
 
 def test_company_key_huawei_variants():
     assert company_key("HUAWEI TECHNOLOGIES Co. Ltd.") == company_key("Huawei")
     assert company_key("Huawei") == "huawei"
-    assert company_key("HiSilicon") == "huawei"
+    assert company_key("HiSilicon") == "hisilicon"
 
 
 def test_company_key_ericsson_variants():
@@ -201,3 +201,51 @@ def test_company_key_matches_source_and_portal_styles():
     assert company_key("HUAWEI TECHNOLOGIES Co. Ltd.") == company_key("Huawei")
     assert company_key("Oy LM Ericsson AB") == company_key("Ericsson LM")
     assert company_key("Nokia Germany") == company_key("Nokia")
+
+
+def test_split_sources_geographic_fragment_merges():
+    assert split_sources("InterDigital, Europe, Ltd., LG Electronics") == [
+        "InterDigital, Europe, Ltd.", "LG Electronics"]
+
+
+def test_split_sources_bracket_annotations():
+    assert split_sources("Ericsson [was: Ericsson, Nokia], BSI (DE)") == [
+        "Ericsson", "BSI (DE)"]
+    assert split_sources("[OPPO, CATT], vivo") == ["OPPO", "CATT", "vivo"]
+
+
+def test_split_sources_rapporteur_unwrapped():
+    assert split_sources("Rapporteur (Orange), Nokia") == ["Orange", "Nokia"]
+    assert split_sources("Motorola Mobility [Rapporteur], Ericsson") == [
+        "Motorola Mobility", "Ericsson"]
+
+
+def test_tdoc_number_source_is_institution():
+    assert classify_part("C4-224418").kind == "institution"
+    assert classify_part("S2-2306210").kind == "institution"
+    assert classify_part("not treated").kind == "institution"
+    assert classify_part("SA3-LI").kind == "institution"
+    assert classify_part("IETF").kind == "institution"
+
+
+def test_company_key_classification_pass_aliases():
+    assert company_key("China Telecommunications") == company_key("China Telecom") == "china telecom"
+    assert company_key("China Telecomunication Corp.") == "china telecom"
+    assert company_key("DOCOMO Communications Lab.") == "ntt docomo"
+    assert company_key("DoCoMo") == "ntt docomo"
+    assert company_key("PML") == "purple mountain laboratories"
+    assert company_key("Home Offi") == "home office"
+    assert company_key("TIM") == company_key("Telecom Italia Mobile") == "telecom italia"
+
+
+def test_classification_pass_countries():
+    assert resolve_sources("Vaan Megam")[0].country == "India"
+    assert resolve_sources("Montsecure GmbH")[0].country == "Germany"
+    assert resolve_sources("NDRE")[0].country == "Norway"
+    assert resolve_sources("ST Engineering iDirect")[0].country == "United States"
+    assert resolve_sources("ISSDU")[0].country == "Taiwan"
+    assert resolve_sources("Novamint")[0].country == "United Kingdom"
+    assert resolve_sources("PML")[0].country == "China"
+    assert resolve_sources("BMWE")[0].country == "Germany"
+    assert resolve_sources("Federated Telecoms Hub")[0].country == "United Kingdom"
+    assert resolve_sources("CMCC")[0].country == "China"

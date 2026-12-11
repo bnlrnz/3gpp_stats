@@ -76,3 +76,45 @@ def test_host_effect():
     rows = C.host_effect(data, matched)
     assert rows[0]["host_country"] == "Czechia"
     assert rows[0]["local_doc_share_pct"] == 50.0
+
+
+def test_display_names_prefer_exact_then_base():
+    parts = [
+        _part(company="HiSilicon", company_key="hisilicon"),
+        _part(doc_id=2, company="Huawei", company_key="huawei"),
+        _part(doc_id=3, company="Qualcomm Incorporated", company_key="qualcomm"),
+        _part(doc_id=4, company="Qualcomm", company_key="qualcomm"),
+        _part(doc_id=5, company="Acme Widgets Technologies", company_key="acme widgets"),
+    ]
+    names = C.company_display_names(parts)
+    assert names["huawei"] == "Huawei"
+    assert names["hisilicon"] == "HiSilicon"
+    # base_name(Qualcomm Incorporated) == qualcomm too, but the exact
+    # normalised spelling wins the preference order.
+    assert names["qualcomm"] == "Qualcomm"
+    assert names["acme widgets"] == "Acme Widgets Technologies"
+
+
+def test_rework_table():
+    parts = [
+        _part(company="Acme", company_key="acme", clean=True),
+        _part(doc_id=2, company="Acme", company_key="acme", clean=False),
+        _part(doc_id=3, company="Beta", company_key="beta", clean=True),
+    ]
+    rows = C.rework_table(parts, min_clean=0.5)
+    by_key = {r["key"]: r for r in rows}
+    assert by_key["acme"]["ratio"] == 1.0
+    assert by_key["acme"]["clean"] == 1.0 and by_key["acme"]["revised"] == 1.0
+    assert by_key["beta"]["ratio"] == 0.0
+
+
+def test_lifecycle_series_threshold():
+    m1 = C.MeetingMeta(label="M1", date="2026-01-01", number=1, adhoc=False, file="a.xlsx")
+    m2 = C.MeetingMeta(label="M2", date="2026-02-01", number=2, adhoc=False, file="b.xlsx")
+    parts = ([_part(meeting="M1", company="Acme", company_key="acme")] * 5
+             + [_part(doc_id=9, meeting="M2", company="Beta", company_key="beta")] * 5
+             + [_part(doc_id=20, meeting="M1", company="Tiny", company_key="tiny")])
+    rows = C.lifecycle_series(parts, [m1, m2], min_docs=5.0)
+    assert rows[0]["new_companies"] == 1 and rows[0]["departing_companies"] == 1
+    assert rows[1]["new_companies"] == 1 and rows[1]["active_companies"] == 1
+    assert rows[0]["eligible_companies"] == 2
