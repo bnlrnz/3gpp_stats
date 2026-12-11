@@ -106,6 +106,8 @@ _INSTITUTION_PREFIXES = (
 # deliberately NOT aliased: related, but handled as separate entities.
 # The BSI variants are one German federal office.
 _GROUP_ALIASES = {
+    "radix security": "montsecure",
+    "radix": "montsecure",
     "docomo": "ntt docomo",
     "xidian": "xidian university",
     "pml": "purple mountain laboratories",

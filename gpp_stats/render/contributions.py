@@ -114,7 +114,9 @@ DESCRIPTIONS = {
         "Co-authorship lift heatmap between companies (clean docs): cell >1 = co-author more than chance "
         "given both volumes, <1 = less, diagonal ignored. Read: dark cells mark habitual co-authorship "
         "partnerships; compare with the SA3-only coop chart, which shows raw counts for one selected "
-        "source. Rare pairs can show extreme lift on tiny counts — verify in the sidecar."
+        "source. Rare pairs can show extreme lift on tiny counts — verify in the sidecar. Agency keys "
+        "are folded into synthetic UK Gov / US Gov nodes (always shown, like BSI); Radix Security "
+        "counts as Montsecure."
     ),
     "presence_effect": (
         "Per matched meeting: bars = clean contribution volume (red bars = online meetings), line = "
@@ -458,16 +460,19 @@ def _lift_nodes(node_docs: Counter, top: int, forced: Iterable[str] = ()) -> lis
 
 
 def _lift_heatmap(data, by, out_name, chart_class, out_dir, top=15):
-    pairs = C.cooperation_pairs(data, by)
+    pairs = C.cooperation_pairs(data, by, group_gov=(by == "company"))
     # node ranking by total co-authored docs
     node_docs: Counter = Counter()
     for r in pairs:
         node_docs[r["a"]] += r["docs"]; node_docs[r["b"]] += r["docs"]
-    nodes = _lift_nodes(node_docs, top, forced=("bsi",) if by == "company" else ())
+    nodes = _lift_nodes(
+        node_docs, top,
+        forced=("bsi", "uk gov", "us gov") if by == "company" else ())
     names = nodes
     if by == "company":
         nm = C.company_display_names(data.parts)
-        names = [nm.get(k, k) for k in nodes]
+        gov_names = {"uk gov": "UK Gov", "us gov": "US Gov"}
+        names = [gov_names.get(k, nm.get(k, k)) for k in nodes]
     idx = {k: i for i, k in enumerate(nodes)}
     matrix = [[0.0] * len(nodes) for _ in nodes]
     for r in pairs:

@@ -133,3 +133,20 @@ def test_lift_nodes_forces_bsi():
     wide = _lift_nodes(docs, 25, forced=("bsi",))
     assert len(wide) == 21 and wide.count("bsi") == 1
     assert "bsi" not in _lift_nodes(Counter({"a": 1}), 15, forced=("bsi",))
+
+
+def test_cooperation_pairs_group_gov():
+    parts = [
+        _part(doc_id=1, company="NCSC", company_key="ncsc", country="United Kingdom"),
+        _part(doc_id=1, company="BSI (DE)", company_key="bsi", country="Germany"),
+        _part(doc_id=2, company="US NSA", company_key="us nsa", country="United States"),
+        _part(doc_id=2, company="NIST", company_key="nist", country="United States"),
+        _part(doc_id=2, company="BSI (DE)", company_key="bsi", country="Germany"),
+    ]
+    data = C.ContributionData(parts=parts, meetings=[])
+    grouped = C.cooperation_pairs(data, "company", group_gov=True)
+    keys = {r["a"] for r in grouped} | {r["b"] for r in grouped}
+    assert keys == {"uk gov", "us gov", "bsi"}
+    plain = C.cooperation_pairs(data, "company")
+    plain_keys = {r["a"] for r in plain} | {r["b"] for r in plain}
+    assert "uk gov" not in plain_keys and "ncsc" in plain_keys

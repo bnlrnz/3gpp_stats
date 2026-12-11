@@ -452,8 +452,24 @@ def portfolio_table(parts, row_by: str, col: str, top_rows: int = 15,
     return rows, cols, [r["key"] for r in rows]
 
 
-def cooperation_pairs(data: ContributionData, by: str) -> list[dict]:
-    """Co-authorship lift between countries/companies (clean docs only)."""
+# Agency company-keys folded into synthetic gov nodes for the company
+# cooperation heatmap (mirrors the SA3 coop grouping vocabulary).
+UK_GOV_KEYS = {"ncsc", "uk ncsc", "npl", "ntac", "uk ntac", "dsit"}
+US_GOV_KEYS = {
+    "nsa", "us nsa", "us national security agency",
+    "u s national security agency", "us national", "u s",
+    "nist", "fbi", "cisa", "cisa ecd",
+}
+_GOV_GROUP = {k: "uk gov" for k in UK_GOV_KEYS} | {k: "us gov" for k in US_GOV_KEYS}
+
+
+def cooperation_pairs(data: ContributionData, by: str,
+                      group_gov: bool = False) -> list[dict]:
+    """Co-authorship lift between countries/companies (clean docs only).
+
+    With ``group_gov`` (company only), agency keys fold into synthetic
+    ``uk gov`` / ``us gov`` nodes before presence/lift computation.
+    """
     from itertools import combinations
 
     docs: dict[int, list[dict]] = defaultdict(list)
@@ -463,7 +479,8 @@ def cooperation_pairs(data: ContributionData, by: str) -> list[dict]:
     def keys_of(part):
         if by == "country":
             return part["country"]
-        return part["company_key"]
+        key = part["company_key"]
+        return _GOV_GROUP.get(key, key) if group_gov else key
 
     total_docs = 0
     presence: Counter = Counter()

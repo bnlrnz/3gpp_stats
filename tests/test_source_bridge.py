@@ -249,3 +249,9 @@ def test_classification_pass_countries():
     assert resolve_sources("BMWE")[0].country == "Germany"
     assert resolve_sources("Federated Telecoms Hub")[0].country == "United Kingdom"
     assert resolve_sources("CMCC")[0].country == "China"
+
+
+def test_radix_is_montsecure():
+    assert company_key("Radix Security") == company_key("Montsecure")
+    assert company_key("Radix") == "montsecure"
+    assert resolve_sources("Radix Security")[0].country == "Germany"
