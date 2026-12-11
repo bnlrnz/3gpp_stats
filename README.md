@@ -72,6 +72,22 @@ If the country SQLite DB does not exist yet, it is
 built offline from `cache/` first. Use `--skip-countries` for the SA3 outputs
 only.
 
+The country charts can also be generated on their own, optionally restricted
+to a time range (both dates are required together):
+
+```bash
+python stats.py countries --output-dir output
+python stats.py countries --output-dir output --start 2025-01-01 --end 2025-12-31 --grain month
+python stats.py all --countries-start 2025-01-01 --countries-end 2025-12-31
+```
+
+`--start`/`--end` (or `--countries-start`/`--countries-end` for `all`)
+restrict the attendance reports and the joined contribution charts to that
+range; `--presence`, `--basis`, `--version` and `--weighted` are passed to
+the attendance reports, `--grain` selects their time bucketing. The graph
+report has no period option upstream and always uses the full DB. Unlike
+`all`, a failing `countries` run exits non-zero instead of only warning.
+
 ## Meetings
 
 Meetings are listed in `meetings.toml`, in timeline order:

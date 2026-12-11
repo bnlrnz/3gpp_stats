@@ -276,7 +276,10 @@ def cmd_animate(args, parser) -> None:
 
 
 def _render_countries(out: Path, quiet: bool, data_dir: Path | None = None,
-                      registry: Path | None = None) -> None:
+                      registry: Path | None = None, *, period=None,
+                      presence: str = "confirmed_f2f", grain: str = "quarter",
+                      basis: str = "owner", version: int = 1,
+                      weighted: bool = False) -> None:
     """Generate every attendance/country and contribution image into ``out``.
 
     Reuses the ``gpp_stats`` CLI (country shares/roles, country timelines in
@@ -285,6 +288,13 @@ def _render_countries(out: Path, quiet: bool, data_dir: Path | None = None,
     charts that join the SA3 TDoc lists to the attendance DB. The SQLite DB
     is built from the tracked ``cache/`` snapshots first when it does not
     exist yet (offline).
+
+    ``period`` (a ``(start, end)`` pair of YYYY-MM-DD dates) restricts the
+    attendance reports and the joined contribution charts to that range;
+    the graph report has no period option upstream and always uses the
+    full DB.  ``presence``/``basis``/``version``/``weighted`` are passed to
+    the attendance reports (the two timeline/animate presence variants are
+    always both rendered); ``grain`` selects the time bucketing there.
     """
     import contextlib
     import io
@@ -300,17 +310,26 @@ def _render_countries(out: Path, quiet: bool, data_dir: Path | None = None,
             print(f"Building country database {db} from {country_config.DEFAULT_RAW_DIR}")
         normalize.run(country_config.DEFAULT_RAW_DIR, db)
     db_arg = str(db)
+    report_opts = ["--db", db_arg, "--version", str(version), "--basis", basis]
+    if weighted:
+        report_opts.append("--weighted")
+    if period:
+        report_opts += ["--start", period[0], "--end", period[1]]
     commands = [
-        ["report", "pies", "--db", db_arg,
+        ["report", "pies", *report_opts, "--presence", presence,
          "--out", str(out / "country_shares.png"),
          "--roles-out", str(out / "role_shares.png")],
-        ["report", "timeline", "--db", db_arg, "--presence", "confirmed_f2f",
+        ["report", "timeline", *report_opts, "--presence", "confirmed_f2f",
+         "--grain", grain,
          "--out", str(out / "country_attendance_timeline_f2f.png")],
-        ["report", "timeline", "--db", db_arg, "--presence", "confirmed",
+        ["report", "timeline", *report_opts, "--presence", "confirmed",
+         "--grain", grain,
          "--out", str(out / "country_attendance_timeline_f2f_remote.png")],
-        ["report", "animate", "--db", db_arg, "--presence", "confirmed_f2f",
+        ["report", "animate", *report_opts, "--presence", "confirmed_f2f",
+         "--grain", grain,
          "--out", str(out / "country_shares_timeline_f2f.gif")],
-        ["report", "animate", "--db", db_arg, "--presence", "confirmed",
+        ["report", "animate", *report_opts, "--presence", "confirmed",
+         "--grain", grain,
          "--out", str(out / "country_shares_timeline_f2f_remote.gif")],
         ["graph", "report", "--db", db_arg, "--out-dir", str(out)],
     ]
@@ -330,6 +349,17 @@ def _render_countries(out: Path, quiet: bool, data_dir: Path | None = None,
 
     data_dir = data_dir or Path(".")
     data = contrib_analytics.load_contributions(data_dir, registry)
+    if period:
+        kept = {
+            meeting.label
+            for meeting in data.meetings
+            if meeting.date and period[0] <= meeting.date <= period[1]
+        }
+        data.meetings = [m for m in data.meetings if m.label in kept]
+        data.parts = [part for part in data.parts if part["meeting"] in kept]
+        if not quiet:
+            print(f"Restricting contribution charts to {period[0]}..{period[1]}: "
+                  f"{len(data.meetings)} meeting(s)")
     con = country_connect(db)
     try:
         matched = contrib_analytics.match_attendance_meetings(con, data.meetings)
@@ -341,6 +371,27 @@ def _render_countries(out: Path, quiet: bool, data_dir: Path | None = None,
         con.close()
     if not quiet:
         print(f"Wrote contribution charts to {out}")
+
+
+def _countries_period(args, parser, start_name="start", end_name="end"):
+    start = getattr(args, start_name, None)
+    end = getattr(args, end_name, None)
+    if bool(start) != bool(end):
+        parser.error(f"--{start_name.replace('_', '-')} and "
+                     f"--{end_name.replace('_', '-')} must be given together")
+    return (start, end) if start else None
+
+
+def cmd_countries(args, parser) -> None:
+    period = _countries_period(args, parser)
+    data_dir = Path(args.data_dir)
+    out = Path(args.output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    _render_countries(out, args.quiet, data_dir,
+                      _registry_path(args) if getattr(args, "registry", None) else None,
+                      period=period, presence=args.presence, grain=args.grain,
+                      basis=args.basis, version=args.version,
+                      weighted=args.weighted)
 
 
 def cmd_all(args, parser) -> None:
@@ -383,7 +434,13 @@ def cmd_all(args, parser) -> None:
             print("Generating attendance/country charts (gpp_stats)")
         try:
             _render_countries(out, args.quiet, data_dir,
-                              _registry_path(args) if getattr(args, "registry", None) else None)
+                              _registry_path(args) if getattr(args, "registry", None) else None,
+                              period=_countries_period(args, parser, "countries_start", "countries_end"),
+                              presence=getattr(args, "countries_presence", "confirmed_f2f"),
+                              grain=getattr(args, "countries_grain", "quarter"),
+                              basis=getattr(args, "countries_basis", "owner"))
+        except SystemExit:
+            raise
         except Exception as error:  # SA3 outputs are already written; warn, don't lose them
             print(f"warning: attendance/country charts skipped: {error}", file=sys.stderr)
 
@@ -542,7 +599,46 @@ def build_parser() -> argparse.ArgumentParser:
     all_charts.add_argument("--output-dir", default=".")
     all_charts.add_argument("--skip-countries", action="store_true",
                             help="skip the attendance/country (gpp_stats) charts and animations")
+    all_charts.add_argument("--countries-start", default=None,
+                            help="start date YYYY-MM-DD for the country charts (needs --countries-end)")
+    all_charts.add_argument("--countries-end", default=None,
+                            help="end date YYYY-MM-DD for the country charts (needs --countries-start)")
+    all_charts.add_argument("--countries-presence", default="confirmed_f2f",
+                            choices=["registered", "online", "confirmed", "confirmed_f2f"],
+                            help="attendance presence filter for the country pies")
+    all_charts.add_argument("--countries-grain", default="quarter",
+                            choices=["month", "quarter", "year"],
+                            help="time bucketing for country timelines/animations")
+    all_charts.add_argument("--countries-basis", default="owner",
+                            choices=["owner", "registration"],
+                            help="delegate attribution basis for the country reports")
     all_charts.set_defaults(func=cmd_all)
+
+    countries = subparsers.add_parser(
+        "countries",
+        parents=[common],
+        help="write only the attendance/country charts and animations (gpp_stats)",
+        formatter_class=formats,
+    )
+    countries.add_argument("--output-dir", default=".")
+    countries.add_argument("--start", default=None,
+                           help="start date YYYY-MM-DD (needs --end)")
+    countries.add_argument("--end", default=None,
+                           help="end date YYYY-MM-DD (needs --start)")
+    countries.add_argument("--presence", default="confirmed_f2f",
+                           choices=["registered", "online", "confirmed", "confirmed_f2f"],
+                           help="attendance presence filter for the country pies")
+    countries.add_argument("--grain", default="quarter",
+                           choices=["month", "quarter", "year"],
+                           help="time bucketing for country timelines/animations")
+    countries.add_argument("--basis", default="owner",
+                           choices=["owner", "registration"],
+                           help="delegate attribution basis for the country reports")
+    countries.add_argument("--version", type=int, default=1,
+                           help="portal data version for the country reports")
+    countries.add_argument("--weighted", action="store_true",
+                           help="weight country reports by publications")
+    countries.set_defaults(func=cmd_countries)
 
     single = subparsers.add_parser("single", parents=[common], help="analyse one meeting file (clean variant only)", formatter_class=formats)
     single.add_argument("file")
