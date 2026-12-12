@@ -135,6 +135,49 @@ def test_lift_nodes_forces_bsi():
     assert "bsi" not in _lift_nodes(Counter({"a": 1}), 15, forced=("bsi",))
 
 
+def test_country_leverage_zoom(tmp_path):
+    import csv as _csv
+
+    from gpp_stats.render.contributions import country_leverage
+
+    # Contributions (of 100) and delegates (of 100) per country: two large
+    # countries, one mid country above the zoom window on one axis, and a
+    # near-origin cluster whose members overlap at full scale.
+    contrib = {"China": 60, "United States": 20, "France": 8,
+               "SmallA": 4, "SmallB": 3, "SmallC": 2, "Micro": 3}
+    delegates = {"China": 58, "United States": 25, "France": 5,
+                 "SmallA": 3, "SmallB": 4, "SmallC": 2, "Micro": 3}
+    parts, doc = [], 0
+    for country, n in contrib.items():
+        for _ in range(n):
+            doc += 1
+            parts.append(_part(doc_id=doc, meeting="SA3#1-X",
+                               company=f"Co{country}", country=country))
+    data = C.ContributionData(parts=parts)
+    att = {"by_meeting_people_country": {"SA3#1-X": delegates},
+           "matched": {"SA3#1-X": {"location": "X"}}}
+    out = country_leverage(data, att, tmp_path)
+    assert out == tmp_path / "country_leverage.png" and out.exists()
+
+    def _rows(png):
+        lines = png.with_suffix(".txt").read_text().splitlines()
+        head = dict(line[1:].strip().split(": ", 1) for line in lines[:lines.index("# ---")])
+        return head, list(_csv.DictReader(lines[lines.index("# ---") + 1:]))
+
+    header, rows = _rows(out)
+    assert header["chart_class"] == "country_leverage"
+    assert {r["country"] for r in rows} == set(contrib)
+
+    zoom = tmp_path / "country_leverage_zoom.png"
+    assert zoom.exists()
+    zhead, zrows = _rows(zoom)
+    assert zhead["chart_class"] == "country_leverage_zoom"
+    assert zhead["zoom_max_share_pct"] == "5.0"
+    assert {r["country"] for r in zrows} == {"SmallA", "SmallB", "SmallC", "Micro"}
+    assert all(max(float(r["contribution_share_pct"]),
+                   float(r["delegate_share_pct"])) <= 5.0 for r in zrows)
+
+
 def test_cooperation_pairs_group_gov():
     parts = [
         _part(doc_id=1, company="NCSC", company_key="ncsc", country="United Kingdom"),

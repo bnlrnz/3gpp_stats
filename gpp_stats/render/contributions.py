@@ -42,6 +42,14 @@ DESCRIPTIONS = {
         "presence-heavy but document-light. Distance from the diagonal, not just position, is the signal; "
         "small countries swing most, so treat tiny shares cautiously."
     ),
+    "country_leverage_zoom": (
+        "Zoomed variant of country_leverage, restricted to the countries clustered near the "
+        "origin (both shares at or below the zoom limit in the sidecar settings) so their "
+        "separation and labels are legible instead of overlapping. Read exactly as "
+        "country_leverage — dashed diagonal = proportional voice, above it punches above "
+        "weight — but only the small-share countries are shown; large countries outside the "
+        "zoom window stay in country_leverage.png and are listed by the main chart's sidecar."
+    ),
     "country_outcomes": (
         "100% stacked bars of outcome mix (positive/pending/negative) for clean technical contributions "
         "by country. Read: the green share = fraction of technically-submitted docs ending approved/agreed/"
@@ -268,8 +276,42 @@ def country_contributions_gif(data, out_dir, top=12, fps=1.5):
     return out
 
 
-def country_leverage(data, att, out_dir, min_share=0.5):
-    contrib = {r["name"]: r["value"] for r in C.totals(data.parts, "country")}
+def _leverage_scatter(rows, lim, title):
+    """One voice-vs-presence scatter; ``rows`` are sidecar-shaped dicts."""
+    fig, ax = plt.subplots(figsize=(11, 7))
+    ax.plot([0, lim], [0, lim], "--", color="grey", label="proportional (leverage 1)")
+    for r in rows:
+        ax.scatter(r["delegate_share_pct"], r["contribution_share_pct"], s=90)
+        ax.annotate(r["country"], (r["delegate_share_pct"], r["contribution_share_pct"]),
+                    fontsize=9, xytext=(4, 4), textcoords="offset points")
+    ax.set_xlim(0, lim); ax.set_ylim(0, lim)
+    ax.set_xlabel("Share of confirmed F2F delegates in matched SA3 meetings (%)")
+    ax.set_ylabel("Share of clean contributions in matched SA3 meetings (%)")
+    ax.set_title(title)
+    ax.grid(alpha=0.25); ax.legend()
+    return fig
+
+
+def _leverage_zoom(rows, lim, zoom_max_share):
+    """(zoom_rows, zoom_lim): the near-origin cluster, both shares <= limit.
+
+    The limit is ``zoom_max_share`` capped below the full-chart limit; if no
+    country fits under it (degenerate/small fixtures), widen just enough to
+    include the country closest to the origin rather than drawing empty.
+    """
+    zoom_lim = min(zoom_max_share, lim)
+    zoom_rows = [r for r in rows
+                 if max(r["contribution_share_pct"], r["delegate_share_pct"]) <= zoom_lim]
+    if not zoom_rows and rows:
+        closest = min(max(r["contribution_share_pct"], r["delegate_share_pct"])
+                      for r in rows)
+        zoom_lim = closest * 1.1
+        zoom_rows = [r for r in rows
+                     if max(r["contribution_share_pct"], r["delegate_share_pct"]) <= zoom_lim]
+    return zoom_rows, zoom_lim
+
+
+def country_leverage(data, att, out_dir, min_share=0.5, zoom_max_share=5.0):
     # attendance over matched meetings only, distinct delegates (people = delegates)
     people: Counter = Counter()
     for counts in att["by_meeting_people_country"].values():
@@ -291,25 +333,32 @@ def country_leverage(data, att, out_dir, min_share=0.5):
                      "contributions": round(contrib.get(c, 0), 1),
                      "delegates": people.get(c, 0)})
     rows.sort(key=lambda r: -r["contribution_share_pct"])
-    fig, ax = plt.subplots(figsize=(11, 7))
+    fields = ["country", "contribution_share_pct", "delegate_share_pct",
+              "leverage", "contributions", "delegates"]
+    settings = {"meetings_matched": "; ".join(sorted(matched_labels)),
+                "min_share_pct": min_share, "dpi": 150, "figsize": "11x7"}
     lim = max([r["contribution_share_pct"] for r in rows] + [r["delegate_share_pct"] for r in rows] + [1]) * 1.1
-    ax.plot([0, lim], [0, lim], "--", color="grey", label="proportional (leverage 1)")
-    for r in rows:
-        ax.scatter(r["delegate_share_pct"], r["contribution_share_pct"], s=90)
-        ax.annotate(r["country"], (r["delegate_share_pct"], r["contribution_share_pct"]),
-                    fontsize=9, xytext=(4, 4), textcoords="offset points")
-    ax.set_xlim(0, lim); ax.set_ylim(0, lim)
-    ax.set_xlabel("Share of confirmed F2F delegates in matched SA3 meetings (%)")
-    ax.set_ylabel("Share of clean contributions in matched SA3 meetings (%)")
-    ax.set_title("Voice vs presence by country (matched SA3 meetings)\n"
-                 f"{len(att['matched'])} meetings matched; above diagonal = punches above weight")
-    ax.grid(alpha=0.25); ax.legend()
+    fig = _leverage_scatter(rows, lim,
+                            "Voice vs presence by country (matched SA3 meetings)\n"
+                            f"{len(att['matched'])} meetings matched; above diagonal = punches above weight")
     out = Path(out_dir) / "country_leverage.png"
+    out.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out, dpi=150, bbox_inches="tight"); plt.close(fig)
-    write_sidecar(out, "country_leverage",
-                  {"meetings_matched": "; ".join(sorted(matched_labels)),
-                   "min_share_pct": min_share, "dpi": 150, "figsize": "11x7"},
-                  ["country", "contribution_share_pct", "delegate_share_pct", "leverage", "contributions", "delegates"], rows)
+    write_sidecar(out, "country_leverage", settings, fields, rows)
+    # Zoomed variant for the cluster piled up near the origin on the full
+    # chart (several small countries there overlap completely at full scale).
+    zoom_rows, zoom_lim = _leverage_zoom(rows, lim, zoom_max_share)
+    fig = _leverage_scatter(zoom_rows, zoom_lim,
+                            "Voice vs presence by country — zoom near origin (matched SA3 meetings)\n"
+                            f"both shares <= {zoom_lim:g}%; {len(zoom_rows)} of {len(rows)} countries; "
+                            "above diagonal = punches above weight")
+    zoom_out = Path(out_dir) / "country_leverage_zoom.png"
+    fig.savefig(zoom_out, dpi=150, bbox_inches="tight"); plt.close(fig)
+    write_sidecar(zoom_out, "country_leverage_zoom",
+                  {**settings, "zoom_max_share_pct": round(zoom_lim, 2),
+                   "countries_shown": len(zoom_rows),
+                   "countries_total": len(rows)},
+                  fields, zoom_rows)
     return out
 
 
@@ -630,6 +679,8 @@ def render_all(data, att, out_dir: str | Path) -> list[Path]:
     if att:
         paths += [
             country_leverage(data, att, out_dir),
+            # written as a side effect of country_leverage (zoom variant)
+            out_dir / "country_leverage_zoom.png",
             host_effect_chart(data, att, out_dir),
             company_efficiency_chart(data, att, out_dir),
             presence_effect_chart(data, att, out_dir),

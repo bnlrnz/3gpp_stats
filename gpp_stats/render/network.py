@@ -23,8 +23,12 @@ def group_heatmap(bridges: list[dict], out, max_groups: int = 18) -> Path:
     for row in bridges:
         totals[row["group_a"]] = totals.get(row["group_a"], 0) + row["people"]
         totals[row["group_b"]] = totals.get(row["group_b"], 0) + row["people"]
-    groups = [g for g, _ in sorted(totals.items(), key=lambda kv: kv[1],
-                                   reverse=True)[:max_groups]]
+    # Selection stays by total shared people (top ``max_groups``), but the
+    # axes are alphabetical on both edges so a group is always in the same
+    # row/column position when comparing charts.
+    selected = [g for g, _ in sorted(totals.items(), key=lambda kv: kv[1],
+                                     reverse=True)[:max_groups]]
+    groups = sorted(selected)
     index = {g: i for i, g in enumerate(groups)}
     matrix = np.zeros((len(groups), len(groups)))
     for row in bridges:
@@ -46,7 +50,8 @@ def group_heatmap(bridges: list[dict], out, max_groups: int = 18) -> Path:
     saved = _save(fig, out)
     rows = [r for r in bridges if r["group_a"] in index and r["group_b"] in index]
     write_sidecar(saved, "group_bridges_heatmap",
-                  {"max_groups": max_groups, "dpi": 150, "figsize": "10x8"},
+                  {"max_groups": max_groups, "groups": "; ".join(groups),
+                   "dpi": 150, "figsize": "10x8"},
                   ["group_a", "group_b", "people", "people_a", "people_b"],
                   rows)
     return saved

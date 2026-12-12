@@ -50,7 +50,9 @@ CHART_DESCRIPTIONS: dict[str, str] = {
         "headcounts and this for shifts in balance/overtakes."
     ),
     "group_bridges_heatmap": (
-        "Heatmap of distinct people attending pairs of working groups. Read: bright off-diagonal "
+        "Heatmap of distinct people attending pairs of working groups (groups ordered "
+        "alphabetically on both axes; the top max_groups by shared people are selected). "
+        "Read: bright off-diagonal "
         "cells = large shared delegate pools (the same people carry both groups' work); the "
         "diagonal is each group's own size. Bright bridges between otherwise distant groups flag "
         "where expertise (or scheduling conflicts) transfers across 3GPP."

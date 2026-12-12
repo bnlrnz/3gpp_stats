@@ -82,6 +82,26 @@ def test_network_sidecars(tmp_path):
     assert rows[0]["people"] == "5"
 
     out = tmp_path / "org_lift.png"
+
+
+def test_network_groups_alphabetical(tmp_path):
+    bridges = [
+        {"group_a": "SA2", "group_b": "SA3", "people": 50, "people_a": 60, "people_b": 55},
+        {"group_a": "RAN1", "group_b": "SA2", "people": 40, "people_a": 45, "people_b": 60},
+        {"group_a": "RAN1", "group_b": "RAN2", "people": 10, "people_a": 45, "people_b": 20},
+        {"group_a": "CT4", "group_b": "SA3", "people": 5, "people_a": 8, "people_b": 55},
+    ]
+    out = tmp_path / "group_bridges.png"
+    network.group_heatmap(bridges, out)
+    header, _, rows = _read_sidecar(out)
+    # Both axes use this same order: alphabetical, regardless of the
+    # by-size ranking used to select the top max_groups.
+    assert header["groups"] == "CT4; RAN1; RAN2; SA2; SA3"
+    assert len(rows) == 4
+
+
+def test_network_lift_sidecar(tmp_path):
+    out = tmp_path / "org_lift.png"
     network.lift_heatmap([1, 2], ["OrgA", "OrgB"], {(1, 2): 1.7, (2, 1): 1.7},
                          out)
     header, _, rows = _read_sidecar(out)

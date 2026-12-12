@@ -427,7 +427,7 @@ into the output directory (or call `render_all` directly).
 | Output | Meaning |
 |---|---|
 | `country_contributions.png` / `country_contributions_timeline.gif` | Clean contributions by owner country (all sources, 1/n split), static + cumulative animation |
-| `country_leverage.png` | Contribution share vs F2F delegate share per country (matched SA3 meetings; above the diagonal = punches above its weight) |
+| `country_leverage.png` / `country_leverage_zoom.png` | Contribution share vs F2F delegate share per country (matched SA3 meetings; above the diagonal = punches above its weight); the `_zoom` variant restricts to both shares ≤5% so the small countries clustered near the origin don't overlap |
 | `country_outcomes.png`, `company_outcomes.png` | Positive/pending/negative mix of clean technical contributions |
 | `contribution_concentration.png` | Per-meeting HHI / top-5 shares of contributions (country + company) and of attendance |
 | `host_effect.png` | Host-country share of contributions per meeting |
