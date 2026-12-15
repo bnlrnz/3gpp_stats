@@ -18,7 +18,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.colors import TwoSlopeNorm
+from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
 from PIL import Image
 
 from .. import config
@@ -90,8 +90,10 @@ DESCRIPTIONS = {
         "denominators). 1.0 = baseline presence; cells well below 1 (deep in the red) mean that "
         "country's delegates are largely absent in person when the meeting is hosted there — "
         "consistent with visa/entry barriers for that country pair, though distance, cost and "
-        "travel policy also contribute. Grey cells have too few hosted/baseline meetings or too "
-        "small an expected headcount (see sidecar mask reasons); the diagonal is the host country "
+        "travel policy also contribute. Colours: red = fewer attendances than usual (ratio towards "
+        "0), neutral near 1.0 = as usual, green = more than usual. Grey cells are insufficient "
+        "data, cut off at fewer than 2 hosted meetings, fewer than 3 baseline meetings, or fewer "
+        "than 30 baseline-expected people (see sidecar mask reasons); the diagonal is the host country "
         "itself (the positive host effect, see host_effect). Only major delegate countries reaching "
         "2% of all confirmed-F2F delegates are shown, and hosts with no eligible cell are dropped — "
         "small countries would otherwise produce dramatic-looking ratios from a handful of people. "
@@ -104,7 +106,10 @@ DESCRIPTIONS = {
         "hosted there, host excluded from denominators) pooled over every 3GPP group in the portal "
         "DB, not just SA3. 1.0 = baseline; red cells well below 1 mean a country's delegates "
         "rarely appear in person in that host country, consistent with visa/entry barriers for "
-        "that pair. Grey cells lack enough hosted/baseline meetings or expected people. Only "
+        "that pair. Colours: red = fewer attendances than usual (ratio towards 0), neutral near "
+        "1.0 = as usual, green = more than usual. Grey = insufficient data (cutoff: fewer than 2 "
+        "hosted or 3 baseline meetings, or fewer than 30 baseline-expected people; delegate "
+        "countries below 2% of all delegates excluded). Only "
         "meetings whose location maps to a known country are included (see sidecar coverage); "
         "confirmed F2F attendance only."
     ),
@@ -529,25 +534,41 @@ def _negative_host_effect_heatmap(payload, out: Path, chart_class, title, settin
                 matrix[i, j] = r["presence_ratio"]
     finite = matrix[np.isfinite(matrix)]
     vmax = float(min(max(finite.max() if finite.size else 1.0, 1.25), 2.0))
-    cmap = plt.get_cmap("RdBu_r").copy().with_extremes(bad="#E5E5E5")
+    # Red = fewer attendances than usual (ratio -> 0), green = more than
+    # usual (ratio -> vmax), neutral at the 1.0 baseline (TwoSlopeNorm maps
+    # the centre value to 0.5 of the colormap).
+    cmap = LinearSegmentedColormap.from_list(
+        "negative_host", ["#b2182b", "#f4a582", "#f7f7f7", "#a6dba0", "#1a9850"]
+    ).with_extremes(bad="#E5E5E5")
     fig, ax = plt.subplots(figsize=(max(10, len(delegates) * 0.95 + 2),
                                     max(5.5, len(hosts) * 0.6 + 1.5)))
     im = ax.imshow(matrix, cmap=cmap, norm=TwoSlopeNorm(vmin=0, vcenter=1.0, vmax=vmax),
                    aspect="auto")
     ax.set_xticks(range(len(delegates)))
-    ax.set_xticklabels(delegates, rotation=45, ha="left", fontsize=9)
+    # Anchor the END of each label at its tick so labels sit under their
+    # own column instead of drifting into the gap between columns.
+    ax.set_xticklabels(delegates, rotation=45, ha="right", fontsize=9)
     ax.set_yticks(range(len(hosts)))
     ax.set_yticklabels(hosts, fontsize=9)
     for i, h in enumerate(hosts):
         for j, c in enumerate(delegates):
             r = by_pair.get((h, c))
             if r and r["eligible"] and r["presence_ratio"] is not None:
+                dark = r["presence_ratio"] < 0.35 or r["presence_ratio"] > 1.35
                 ax.text(j, i, f"{r['presence_ratio']:.2f}", ha="center", va="center",
-                        fontsize=8, color="white" if r["presence_ratio"] < 0.45 else "black")
-    ax.set_xlabel("Delegate country (confirmed F2F, owner basis)")
+                        fontsize=8, color="white" if dark else "black")
+    d = _NEGATIVE_HOST_DEFAULTS
+    ax.set_xlabel(
+        "Delegate country (confirmed F2F, owner basis)\n"
+        f"Grey = insufficient data (cutoff: \u2265{d['min_hosted']} hosted, "
+        f"\u2265{d['min_baseline']} baseline meetings, "
+        f"\u2265{d['min_expected']:g} expected people; delegate countries below "
+        f"{d['min_delegate_share_pct']:g}% of all delegates excluded)")
     ax.set_ylabel("Host country")
     ax.set_title(title)
-    fig.colorbar(im, ax=ax, label="Actual / expected F2F presence (1.0 = baseline)")
+    fig.colorbar(im, ax=ax, label="Actual / expected confirmed-F2F presence\n"
+                                  "1.0 = baseline (as usual) \u00b7 red = fewer than usual "
+                                  "\u00b7 green = more than usual")
     out.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out, dpi=150, bbox_inches="tight")
     plt.close(fig)
