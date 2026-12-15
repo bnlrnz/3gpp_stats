@@ -76,6 +76,77 @@ def test_host_effect():
     rows = C.host_effect(data, matched)
     assert rows[0]["host_country"] == "Czechia"
     assert rows[0]["local_doc_share_pct"] == 50.0
+    # No non-host meetings to baseline against.
+    assert rows[0]["baseline_nonhost_share_pct"] is None
+    assert rows[0]["excess_pp"] is None and rows[0]["lift_ratio"] is None
+    assert rows[0]["n_baseline_meetings"] == 0
+
+
+def _host_fixture(czech_weights_berlin=(1, 1, 1)):
+    """3 Berlin meetings (Czechia 1 vs Sweden 9 unless overridden), then Prague."""
+    parts, meetings, matched, doc = [], [], {}, 0
+    for k, w in enumerate(czech_weights_berlin, start=1):
+        label = f"SA3#{k}-Berlin"
+        meetings.append(C.MeetingMeta(label=label, date=f"2024-0{k}-01", number=k, adhoc=False, file="x.xlsx"))
+        matched[label] = {"location": "Berlin", "online": 0, "type": "OR"}
+        for country, weight in (("Czechia", w), ("Sweden", 10 - w)):
+            doc += 1
+            parts.append(_part(doc_id=doc, meeting=label, company=f"Co{country}",
+                               country=country, weight=float(weight)))
+    label = f"SA3#{len(meetings) + 1}-Prague"
+    meetings.append(C.MeetingMeta(label=label, date="2024-12-01", number=len(meetings) + 1,
+                                  adhoc=False, file="x.xlsx"))
+    matched[label] = {"location": "Prague", "online": 0, "type": "OR"}
+    for country, weight in (("Czechia", 5), ("Sweden", 5)):
+        doc += 1
+        parts.append(_part(doc_id=doc, meeting=label, company=f"Co{country}",
+                           country=country, weight=float(weight)))
+    return C.ContributionData(parts=parts, meetings=meetings), matched
+
+
+def test_host_effect_nonhost_baseline():
+    data, matched = _host_fixture()
+    rows = {r["meeting"]: r for r in C.host_effect(data, matched)}
+    prague = rows["SA3#4-Prague"]
+    # Czechia's pooled share in the 3 Berlin meetings is 3/30 = 10% vs 50%
+    # at home: excess +40pp, lift 5x.
+    assert prague["local_doc_share_pct"] == 50.0
+    assert prague["baseline_nonhost_share_pct"] == 10.0
+    assert prague["excess_pp"] == 40.0
+    assert prague["lift_ratio"] == 5.0
+    assert prague["n_baseline_meetings"] == 3
+    # Germany's only non-host meeting is Prague (<3), so no baseline.
+    berlin = rows["SA3#1-Berlin"]
+    assert berlin["baseline_nonhost_share_pct"] is None
+    assert berlin["n_baseline_meetings"] == 1
+
+
+def test_host_effect_baseline_is_era_matched():
+    # Czechia was 90% in the two oldest Berlin meetings, 10% in the 8 nearest
+    # to Prague. The baseline must use only the nearest 8 (= 10%).
+    data, matched = _host_fixture(czech_weights_berlin=(9, 9) + (1,) * 8)
+    rows = {r["meeting"]: r for r in C.host_effect(data, matched)}
+    prague = rows["SA3#11-Prague"]
+    assert prague["baseline_nonhost_share_pct"] == 10.0
+    assert prague["n_baseline_meetings"] == 8
+
+
+def test_host_effect_chart_sidecar(tmp_path):
+    import csv as _csv
+
+    from gpp_stats.render.contributions import host_effect_chart
+
+    data, matched = _host_fixture()
+    out = host_effect_chart(data, {"matched": matched}, tmp_path)
+    assert out == tmp_path / "host_effect.png" and out.exists()
+    lines = out.with_suffix(".txt").read_text().splitlines()
+    assert "# chart_class: host_effect" in lines
+    rows = {r["meeting"]: r for r in _csv.DictReader(lines[lines.index("# ---") + 1:])}
+    prague = rows["SA3#4-Prague"]
+    assert prague["baseline_nonhost_share_pct"] == "10.0"
+    assert prague["excess_pp"] == "40.0"
+    assert prague["lift_ratio"] == "5.0"
+    assert rows["SA3#1-Berlin"]["excess_pp"] == ""
 
 
 def test_display_names_prefer_exact_then_base():

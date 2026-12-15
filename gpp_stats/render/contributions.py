@@ -72,11 +72,13 @@ DESCRIPTIONS = {
         "shows documents are more (or less) concentrated than the people in the room."
     ),
     "host_effect": (
-        "Bar per meeting: share of clean contributions coming from the host country, vs the dashed mean "
-        "local share; the sidecar also lists each country's global baseline share. Read: bars well above "
-        "both the mean line and that country's global share indicate a home-team boost (local firms "
-        "contribute more when SA3 meets at home). Meetings with unknown/online location are excluded — "
-        "check the sidecar count before comparing eras."
+        "Two panels per meeting. Top: host country's share of clean contributions, with a diamond marking "
+        "that country's own share in the nearest meetings it did NOT host (its non-host baseline). Bottom: "
+        "excess = local share minus that baseline, in percentage points (blue above zero, red below). "
+        "Read the bottom panel for a home-team boost: a big country (e.g. China in Wuhan/Dalian) has a "
+        "tall top bar even with no boost if its baseline diamond is just as high, while a small country "
+        "can show a large excess from a modest-looking top bar. Meetings with unknown/online location are "
+        "excluded, and rows with too few non-host meetings for a baseline are marked in the sidecar."
     ),
     "company_efficiency": (
         "Scatter per company: clean contributions (y, weighted 1/n) vs distinct confirmed face-to-face "
@@ -417,15 +419,32 @@ def host_effect_chart(data, att, out_dir):
     rows = [r for r in C.host_effect(data, att["matched"]) if r["host_country"]]
     known = [r for r in rows if r["local_doc_share_pct"] is not None]
     local_mean = sum(r["local_doc_share_pct"] for r in known) / len(known) if known else 0
-    fig, ax = plt.subplots(figsize=(13, 6))
-    x = range(len(known))
-    ax.bar(list(x), [r["local_doc_share_pct"] for r in known], color="#4C78A8")
-    ax.axhline(local_mean, color="red", linestyle="--", label=f"mean local share {local_mean:.1f}%")
-    ax.set_xticks(list(x)); ax.set_xticklabels([r["meeting"] for r in known], rotation=90, fontsize=8)
+    fig, (ax, ax2) = plt.subplots(2, 1, figsize=(13, 8), sharex=True,
+                                  gridspec_kw={"height_ratios": [1.15, 1], "hspace": 0.08})
+    x = list(range(len(known)))
+    ax.bar(x, [r["local_doc_share_pct"] for r in known], color="#4C78A8")
+    base_pts = [(i, r["baseline_nonhost_share_pct"]) for i, r in enumerate(known)
+                if r.get("baseline_nonhost_share_pct") is not None]
+    if base_pts:
+        ax.scatter([p[0] for p in base_pts], [p[1] for p in base_pts], marker="D", s=28,
+                   color="black", zorder=5, label="host country's non-host baseline (nearest ≤8 meetings)")
     ax.set_ylabel("Host-country share of clean contributions (%)")
     ax.set_title("Host-country effect: local share of contributions per SA3 meeting\n"
-                 "(meetings with unknown/online location excluded)")
-    ax.legend(); ax.grid(axis="y", alpha=0.25)
+                 "(top: raw share vs country's own non-host baseline; bottom: excess in pp. "
+                 "Unknown/online-location meetings excluded)")
+    ax.legend(fontsize=8); ax.grid(axis="y", alpha=0.25)
+
+    excess = [r.get("excess_pp") for r in known]
+    ax2.bar(x, [v if v is not None else 0 for v in excess],
+            color=["#4C78A8" if (v or 0) >= 0 else "#C44E52" for v in excess])
+    no_base = [i for i, v in enumerate(excess) if v is None]
+    if no_base:
+        ax2.scatter(no_base, [0] * len(no_base), marker="x", s=40, color="grey", zorder=5,
+                    label="no baseline (<3 non-host meetings)")
+    ax2.axhline(0, color="black", linewidth=0.8)
+    ax2.set_ylabel("Excess over non-host baseline (pp)")
+    ax2.set_xticks(x); ax2.set_xticklabels([r["meeting"] for r in known], rotation=90, fontsize=8)
+    ax2.legend(fontsize=8); ax2.grid(axis="y", alpha=0.25)
     out = Path(out_dir) / "host_effect.png"
     fig.savefig(out, dpi=150, bbox_inches="tight"); plt.close(fig)
     # per-country baseline row block for the sidecar
@@ -437,8 +456,12 @@ def host_effect_chart(data, att, out_dir):
          "local_docs": "", "local_doc_share_pct": round(100 * g["value"] / gtot, 2)}
         for g in grows]
     write_sidecar(out, "host_effect",
-                  {"mean_local_share_pct": round(local_mean, 2), "dpi": 150, "figsize": "13x6"},
-                  ["meeting", "date", "location", "host_country", "online", "docs", "local_docs", "local_doc_share_pct"], srows)
+                  {"mean_local_share_pct": round(local_mean, 2),
+                   "baseline": "nearest up to 8 known-location meetings not hosted in the country (min 3)",
+                   "dpi": 150, "figsize": "13x8"},
+                  ["meeting", "date", "location", "host_country", "online", "docs", "local_docs",
+                   "local_doc_share_pct", "baseline_nonhost_share_pct", "excess_pp", "lift_ratio",
+                   "n_baseline_meetings"], srows)
     return out
 
 

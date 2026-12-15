@@ -637,22 +637,69 @@ def cross_group_footprint(parts, con: sqlite3.Connection, top: int = 20,
 
 
 def host_effect(data: ContributionData, matched: dict[str, dict]) -> list[dict]:
-    """Local (host-country) share of docs/delegates vs non-host baseline."""
+    """Local (host-country) share of clean docs vs the country's own baseline.
+
+    Besides the raw ``local_doc_share_pct``, each known-host row carries a
+    baseline-normalised read: ``baseline_nonhost_share_pct`` is the host
+    country's pooled clean-doc share in the nearest up-to-8 known-location
+    meetings *not* hosted in that country (era-matched, so a country's
+    long-term rise/fall does not masquerade as a home boost); ``excess_pp``
+    is ``local - baseline`` in percentage points and ``lift_ratio`` the
+    ratio. Fewer than 3 such meetings -> baseline/excess/lift are None and
+    ``n_baseline_meetings`` says how many were available.
+    """
+    window_n, min_n = 8, 3
+    totals_by_meeting: Counter = Counter()
+    country_by_meeting: dict[str, Counter] = defaultdict(Counter)
+    for p in _select(data.parts, clean_only=True):
+        totals_by_meeting[p["meeting"]] += p["weight"]
+        if p.get("country"):
+            country_by_meeting[p["meeting"]][p["country"]] += p["weight"]
+
     rows = []
     for meta in data.meetings:
         att = matched.get(meta.label)
         if not att:
             continue
         host = location_country(att.get("location"))
-        sel = _select(data.parts, clean_only=True, meeting_labels={meta.label})
-        total = sum(p["weight"] for p in sel)
-        local = sum(p["weight"] for p in sel if host and p["country"] == host)
+        total = totals_by_meeting.get(meta.label, 0.0)
+        local = country_by_meeting[meta.label][host] if host else 0.0
+        share = 100 * local / total if total else None
         rows.append({
             "meeting": meta.label, "date": meta.date,
             "location": att.get("location"), "host_country": host or "",
             "online": att.get("online"),
             "docs": round(total, 1),
             "local_docs": round(local, 1),
-            "local_doc_share_pct": round(100 * local / total, 1) if total else None,
+            "local_doc_share_pct": round(share, 1) if share is not None else None,
+            "baseline_nonhost_share_pct": None,
+            "excess_pp": None,
+            "lift_ratio": None,
+            "n_baseline_meetings": 0,
+            "_share": share,
         })
+
+    known = [i for i, r in enumerate(rows) if r["host_country"]]
+    position = {row_i: k for k, row_i in enumerate(known)}
+    for i, row in enumerate(rows):
+        if not row["host_country"] or row["_share"] is None:
+            continue
+        host = row["host_country"]
+        candidates = [j for j in known if rows[j]["host_country"] != host]
+        candidates.sort(key=lambda j: (abs(position[j] - position[i]), j))
+        window = candidates[:window_n]
+        row["n_baseline_meetings"] = len(window)
+        if len(window) < min_n:
+            continue
+        base_docs = sum(country_by_meeting[rows[j]["meeting"]][host] for j in window)
+        base_total = sum(totals_by_meeting[rows[j]["meeting"]] for j in window)
+        if not base_total:
+            continue
+        baseline = 100 * base_docs / base_total
+        row["baseline_nonhost_share_pct"] = round(baseline, 1)
+        row["excess_pp"] = round(row["_share"] - baseline, 1)
+        row["lift_ratio"] = round(row["_share"] / baseline, 2) if baseline > 0 else None
+
+    for row in rows:
+        del row["_share"]
     return rows
