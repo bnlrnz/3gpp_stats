@@ -72,8 +72,10 @@ If the country SQLite DB does not exist yet, it is
 built offline from `cache/` first. Use `--skip-countries` for the SA3 outputs
 only.
 
-The country charts can also be generated on their own, optionally restricted
-to a time range (both dates are required together):
+The country charts can also be generated on their own. The analytics
+period defaults (pre-filled) to **2016-01-01 through today** in both
+`stats.py` (`countries`/`all`) and the `gpp_stats` report/run commands;
+override either date independently:
 
 ```bash
 python stats.py countries --output-dir output
@@ -83,7 +85,7 @@ python stats.py all --countries-start 2025-01-01 --countries-end 2025-12-31
 
 `--start`/`--end` (or `--countries-start`/`--countries-end` for `all`)
 restrict the attendance reports and the joined contribution charts to that
-range; `--presence`, `--basis`, `--version` and `--weighted` are passed to
+default 2016-01-01..today range; `--presence`, `--basis`, `--version` and `--weighted` are passed to
 the attendance reports, `--grain` selects their time bucketing. The graph
 report has no period option upstream and always uses the full DB. Unlike
 `all`, a failing `countries` run exits non-zero instead of only warning.

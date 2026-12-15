@@ -13,6 +13,7 @@ from gppstats import animation
 from gppstats.charts import ANIMATION_CHART_KEYS, STATIC_CHART_KEYS, render_chart, save_bar
 from gppstats.config import SOURCE_PRESETS
 from gppstats.descriptions import sidecar_path
+from gpp_stats.config import DEFAULT_PERIOD_START, default_period_end
 from gppstats.meetings import Meeting, load_meetings, read_registry
 from gppstats.metrics import compute_meeting
 
@@ -290,9 +291,11 @@ def _render_countries(out: Path, quiet: bool, data_dir: Path | None = None,
     exist yet (offline).
 
     ``period`` (a ``(start, end)`` pair of YYYY-MM-DD dates) restricts the
-    attendance reports and the joined contribution charts to that range;
-    the graph report has no period option upstream and always uses the
-    full DB.  ``presence``/``basis``/``version``/``weighted`` are passed to
+    attendance reports and the joined contribution charts to that range and
+    defaults to 2016-01-01..today when not given (the ``countries``/``all``
+    parsers pre-fill the same defaults); the graph report has no period
+    option upstream and always uses the full DB.  ``presence``/``basis``/
+    ``version``/``weighted`` are passed to
     the attendance reports (the two timeline/animate presence variants are
     always both rendered); ``grain`` selects the time bucketing there.
     """
@@ -302,6 +305,9 @@ def _render_countries(out: Path, quiet: bool, data_dir: Path | None = None,
     from gpp_stats import config as country_config
     from gpp_stats.cli import main as country_main
 
+    if period is None:
+        period = (country_config.DEFAULT_PERIOD_START,
+                  country_config.default_period_end())
     db = country_config.DEFAULT_DB
     if not db.exists():
         from gpp_stats.ingest import normalize
@@ -601,10 +607,10 @@ def build_parser() -> argparse.ArgumentParser:
     all_charts.add_argument("--output-dir", default=".")
     all_charts.add_argument("--skip-countries", action="store_true",
                             help="skip the attendance/country (gpp_stats) charts and animations")
-    all_charts.add_argument("--countries-start", default=None,
-                            help="start date YYYY-MM-DD for the country charts (needs --countries-end)")
-    all_charts.add_argument("--countries-end", default=None,
-                            help="end date YYYY-MM-DD for the country charts (needs --countries-start)")
+    all_charts.add_argument("--countries-start", default=DEFAULT_PERIOD_START,
+                            help="start date YYYY-MM-DD for the country charts (default: %(default)s)")
+    all_charts.add_argument("--countries-end", default=default_period_end(),
+                            help="end date YYYY-MM-DD for the country charts (default: %(default)s, today)")
     all_charts.add_argument("--countries-presence", default="confirmed_f2f",
                             choices=["registered", "online", "confirmed", "confirmed_f2f"],
                             help="attendance presence filter for the country pies")
@@ -623,10 +629,10 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=formats,
     )
     countries.add_argument("--output-dir", default=".")
-    countries.add_argument("--start", default=None,
-                           help="start date YYYY-MM-DD (needs --end)")
-    countries.add_argument("--end", default=None,
-                           help="end date YYYY-MM-DD (needs --start)")
+    countries.add_argument("--start", default=DEFAULT_PERIOD_START,
+                           help="start date YYYY-MM-DD (default: %(default)s)")
+    countries.add_argument("--end", default=default_period_end(),
+                           help="end date YYYY-MM-DD (default: %(default)s, today)")
     countries.add_argument("--presence", default="confirmed_f2f",
                            choices=["registered", "online", "confirmed", "confirmed_f2f"],
                            help="attendance presence filter for the country pies")

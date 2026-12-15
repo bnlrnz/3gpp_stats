@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
@@ -22,6 +23,14 @@ DEFAULT_RAW_DIR = Path(
     or (DATA_DIR / "raw" if (DATA_DIR / "raw").exists() else DATA_DIR / "cache")
 )
 DEFAULT_DB = Path(os.environ.get("GPPSTATS_DB") or DATA_DIR / "db" / "3gpp.sqlite")
+
+# Default analytics period, pre-filled in the report CLIs: from 2016-01-01
+# through today (evaluated when a parser is built / a default is needed).
+DEFAULT_PERIOD_START = "2016-01-01"
+
+
+def default_period_end() -> str:
+    return date.today().isoformat()
 
 
 @lru_cache(maxsize=1)

@@ -35,8 +35,10 @@ def _add_report_opts(p):
     p.add_argument("--presence", choices=["registered", "online", "confirmed", "confirmed_f2f"],
                    default="confirmed_f2f")
     p.add_argument("--weighted", action="store_true")
-    p.add_argument("--start")
-    p.add_argument("--end")
+    p.add_argument("--start", default=config.DEFAULT_PERIOD_START,
+                   help="period start YYYY-MM-DD (default: %(default)s)")
+    p.add_argument("--end", default=config.default_period_end(),
+                   help="period end YYYY-MM-DD (default: %(default)s, today)")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -56,8 +58,10 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--basis", choices=["owner", "registration"], default="owner")
     run.add_argument("--version", type=int, default=1)
     run.add_argument("--weighted", action="store_true")
-    run.add_argument("--start")
-    run.add_argument("--end")
+    run.add_argument("--start", default=config.DEFAULT_PERIOD_START,
+                     help="period start YYYY-MM-DD (default: %(default)s)")
+    run.add_argument("--end", default=config.default_period_end(),
+                     help="period end YYYY-MM-DD (default: %(default)s, today)")
     run.add_argument("--out", default="out/country_shares.png")
     run.add_argument("--roles-out", default="out/role_shares.png")
     run.add_argument("--show", action="store_true")

@@ -1,9 +1,11 @@
 import unittest
+from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
 import stats
+from gpp_stats.cli import parser as country_parser
 
 
 class AllIncludesCountriesTest(unittest.TestCase):
@@ -62,13 +64,22 @@ class CountriesCommandTest(unittest.TestCase):
         args = stats.build_parser().parse_args(["countries"])
         self.assertEqual(
             (args.start, args.end, args.presence, args.grain, args.basis, args.version, args.weighted),
-            (None, None, "confirmed_f2f", "quarter", "owner", 1, False),
+            ("2016-01-01", date.today().isoformat(),
+             "confirmed_f2f", "quarter", "owner", 1, False),
         )
+        # gpp_stats report/run recipes pre-fill the same default period.
+        for argv in (["report", "pies"], ["report", "timeline"], ["run"]):
+            cargs = country_parser().parse_args(argv)
+            self.assertEqual((cargs.start, cargs.end),
+                             ("2016-01-01", date.today().isoformat()))
         args = stats.build_parser().parse_args(
             ["countries", "--start", "2024-01-01", "--end", "2025-12-31", "--grain", "month"])
         self.assertEqual((args.start, args.end, args.grain), ("2024-01-01", "2025-12-31", "month"))
 
     def test_all_parser_has_countries_range_flags(self):
+        args = stats.build_parser().parse_args(["all"])
+        self.assertEqual((args.countries_start, args.countries_end),
+                         ("2016-01-01", date.today().isoformat()))
         args = stats.build_parser().parse_args(
             ["all", "--countries-start", "2024-01-01", "--countries-end", "2025-12-31"])
         self.assertEqual((args.countries_start, args.countries_end), ("2024-01-01", "2025-12-31"))
