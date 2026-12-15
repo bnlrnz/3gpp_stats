@@ -264,3 +264,126 @@ def test_cooperation_pairs_group_gov():
     plain = C.cooperation_pairs(data, "company")
     plain_keys = {r["a"] for r in plain} | {r["b"] for r in plain}
     assert "uk gov" not in plain_keys and "ncsc" in plain_keys
+
+
+def _neg_host_fixture():
+    """3 Berlin + 2 Dallas F2F meetings, 1 online. China: 10% of non-US
+    delegates in Berlin, only 5% in Dallas (10 of 200 non-US people)."""
+    meetings, matched, people = [], {}, {}
+    spec = ([("Berlin", {"China": 100, "Germany": 900})] * 3
+            + [("Dallas", {"United States": 800, "China": 10, "Germany": 190})] * 2)
+    for k, (city, counts) in enumerate(spec, start=1):
+        label = f"SA3#{k}-{city}"
+        meetings.append(C.MeetingMeta(label=label, date=f"2024-0{k}-01", number=k,
+                                      adhoc=False, file="x.xlsx"))
+        matched[label] = {"location": city, "online": 0, "type": "OR"}
+        people[label] = counts
+    label = "SA3#6-Online"
+    meetings.append(C.MeetingMeta(label=label, date="2024-06-01", number=6,
+                                  adhoc=False, file="x.xlsx"))
+    matched[label] = {"location": "Online", "online": 1, "type": "OR"}
+    people[label] = {"Germany": 1000}
+    data = C.ContributionData(parts=[], meetings=meetings)
+    att = {"by_meeting_people_country": people, "matched": matched}
+    return data, att, matched
+
+
+def _neg_rows(payload):
+    return {(r["host_country"], r["delegate_country"]): r for r in payload["rows"]}
+
+
+def test_negative_host_effect_sa3():
+    data, att, matched = _neg_host_fixture()
+    payload = C.negative_host_effect(data, att, matched)
+    assert payload["coverage"]["meetings_used"] == 5
+    assert payload["coverage"]["online"] == 1
+    rows = _neg_rows(payload)
+    us_china = rows[("United States", "China")]
+    # Baseline (Berlin): China 300/3000 non-US = 10%; at Dallas 20/400 = 5%.
+    assert us_china["eligible"] and us_china["actual_people"] == 20
+    assert us_china["expected_people"] == 40.0
+    assert us_china["presence_ratio"] == 0.5 and us_china["deficit_pp"] == -5.0
+    assert us_china["n_hosted_meetings"] == 2 and us_china["n_baseline_meetings"] == 3
+    # Host's own country is never an eligible cell.
+    assert not rows[("United States", "United States")]["eligible"]
+    assert "host_country" in rows[("United States", "United States")]["mask_reason"]
+    # Germany/China: tiny expected count in Berlin -> masked, ratio withheld.
+    assert not rows[("Germany", "China")]["eligible"]
+    assert rows[("Germany", "China")]["presence_ratio"] is None
+
+
+def test_negative_host_effect_all_groups(tmp_path):
+    from gpp_stats.db import connect
+
+    con = connect(tmp_path / "neg.sqlite")
+    org_ids = {}
+    for i, country in enumerate(("China", "Germany", "United States"), start=1):
+        con.execute("INSERT INTO org VALUES (?, ?, 'member')", (i, f"{country}Co"))
+        con.execute("INSERT INTO org_ownership (org_id, version, owner_country,"
+                    " method, confidence, decided_at) VALUES (?, 1, ?, 'test', 1, '2024-01-01')",
+                    (i, country))
+        org_ids[country] = i
+    person = 0
+
+    def add_meeting(mid, city, online, counts, unconfirmed_china=0):
+        con.execute("INSERT INTO meeting VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (mid, mid, "SA3", "SA3", "OR", f"SA3#{mid}", f"SA3#{mid}",
+                     f"2024-0{mid}-01", None, city, online, None, 0, 0, None, 1.0))
+        for country, n in counts.items():
+            for _ in range(n):
+                nonlocal_person[0] += 1
+                con.execute("INSERT INTO attendance (person_id, meeting_id, hiring_org_id,"
+                            " presence_type, presence_confirmed, resolution_version)"
+                            " VALUES (?, ?, ?, 2, 1, 1)",
+                            (nonlocal_person[0], mid, org_ids[country]))
+        for _ in range(unconfirmed_china):
+            nonlocal_person[0] += 1
+            con.execute("INSERT INTO attendance (person_id, meeting_id, hiring_org_id,"
+                        " presence_type, presence_confirmed, resolution_version)"
+                        " VALUES (?, ?, ?, 2, 0, 1)",
+                        (nonlocal_person[0], mid, org_ids["China"]))
+
+    nonlocal_person = [0]
+    for mid in (1, 2, 3):
+        add_meeting(mid, "Berlin", 0, {"China": 100, "Germany": 900})
+    for mid in (4, 5):
+        # 500 registered-but-unconfirmed Chinese delegates must not count.
+        add_meeting(mid, "Dallas", 0, {"United States": 800, "China": 10, "Germany": 190},
+                    unconfirmed_china=500)
+    add_meeting(6, "Berlin", 1, {"Germany": 50})        # online -> excluded
+    add_meeting(7, "Atlantis", 0, {"Germany": 50})      # unknown location -> excluded
+    con.commit()
+
+    payload = C.negative_host_effect_all_groups(con)
+    assert payload["coverage"]["meetings_used"] == 5
+    assert payload["coverage"]["online"] == 1
+    assert payload["coverage"]["unknown_location"] == 1
+    us_china = _neg_rows(payload)[("United States", "China")]
+    assert us_china["eligible"] and us_china["actual_people"] == 20
+    assert us_china["presence_ratio"] == 0.5
+    con.close()
+
+
+def test_negative_host_effect_chart_sidecars(tmp_path):
+    import csv as _csv
+
+    from gpp_stats.render.contributions import (negative_host_effect_all_chart,
+                                                 negative_host_effect_chart)
+
+    data, att, matched = _neg_host_fixture()
+    out = negative_host_effect_chart(data, att, tmp_path)
+    assert out == tmp_path / "negative_host_effect.png" and out.exists()
+    lines = out.with_suffix(".txt").read_text().splitlines()
+    assert "# chart_class: negative_host_effect" in lines
+    assert "# presence: confirmed_f2f" in lines
+    rows = {(r["host_country"], r["delegate_country"]): r
+            for r in _csv.DictReader(lines[lines.index("# ---") + 1:])}
+    assert rows[("United States", "China")]["presence_ratio"] == "0.5"
+    assert rows[("United States", "China")]["eligible"] == "True"
+    assert rows[("United States", "United States")]["presence_ratio"] == ""
+
+    payload = C.negative_host_effect(data, att, matched)
+    out_all = negative_host_effect_all_chart(payload, tmp_path)
+    assert out_all == tmp_path / "negative_host_effect_all.png" and out_all.exists()
+    lines = out_all.with_suffix(".txt").read_text().splitlines()
+    assert "# chart_class: negative_host_effect_all" in lines

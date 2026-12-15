@@ -17,6 +17,8 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.colors import TwoSlopeNorm
 from PIL import Image
 
 from .. import config
@@ -79,6 +81,30 @@ DESCRIPTIONS = {
         "tall top bar even with no boost if its baseline diamond is just as high, while a small country "
         "can show a large excess from a modest-looking top bar. Meetings with unknown/online location are "
         "excluded, and rows with too few non-host meetings for a baseline are marked in the sidecar."
+    ),
+    "negative_host_effect": (
+        "Heatmap of the negative host effect on confirmed face-to-face attendance: rows are host "
+        "countries, columns are delegate countries. Each cell is the ratio of a delegate country's "
+        "actual confirmed-F2F share at meetings hosted in that country to its own baseline share in "
+        "the nearest meetings not hosted there (host-country delegates excluded from both "
+        "denominators). 1.0 = baseline presence; cells well below 1 (deep in the red) mean that "
+        "country's delegates are largely absent in person when the meeting is hosted there — "
+        "consistent with visa/entry barriers for that country pair, though distance, cost and "
+        "travel policy also contribute. Grey cells have too few hosted/baseline meetings or too "
+        "small an expected headcount (see sidecar mask reasons); the diagonal is the host country "
+        "itself (the positive host effect, see host_effect). Matched SA3 meetings only, confirmed "
+        "F2F attendance only — online presence is not counted."
+    ),
+    "negative_host_effect_all": (
+        "All-3GPP-groups variant of negative_host_effect: rows are host countries, columns are "
+        "delegate countries, cells are confirmed-F2F presence ratios (actual share at meetings "
+        "hosted in that country vs the country's baseline share in the nearest meetings not "
+        "hosted there, host excluded from denominators) pooled over every 3GPP group in the portal "
+        "DB, not just SA3. 1.0 = baseline; red cells well below 1 mean a country's delegates "
+        "rarely appear in person in that host country, consistent with visa/entry barriers for "
+        "that pair. Grey cells lack enough hosted/baseline meetings or expected people. Only "
+        "meetings whose location maps to a known country are included (see sidecar coverage); "
+        "confirmed F2F attendance only."
     ),
     "company_efficiency": (
         "Scatter per company: clean contributions (y, weighted 1/n) vs distinct confirmed face-to-face "
@@ -465,6 +491,94 @@ def host_effect_chart(data, att, out_dir):
     return out
 
 
+_NEGATIVE_HOST_FIELDS = ["host_country", "delegate_country", "eligible", "mask_reason",
+                         "n_hosted_meetings", "hosted_meetings", "n_baseline_meetings",
+                         "actual_people", "expected_people", "baseline_people",
+                         "actual_share_pct", "baseline_share_pct", "presence_ratio",
+                         "deficit_pp"]
+
+
+def _negative_host_effect_heatmap(payload, out: Path, chart_class, title, settings):
+    rows = payload["rows"]
+    hosts = payload["hosts"]
+    delegates = payload["delegate_countries"]
+    by_pair = {(r["host_country"], r["delegate_country"]): r for r in rows}
+    matrix = np.full((len(hosts), len(delegates)), np.nan)
+    for i, h in enumerate(hosts):
+        for j, c in enumerate(delegates):
+            r = by_pair.get((h, c))
+            if r and r["eligible"] and r["presence_ratio"] is not None:
+                matrix[i, j] = r["presence_ratio"]
+    finite = matrix[np.isfinite(matrix)]
+    vmax = float(min(max(finite.max() if finite.size else 1.0, 1.25), 2.0))
+    cmap = plt.get_cmap("RdBu_r").copy().with_extremes(bad="#E5E5E5")
+    fig, ax = plt.subplots(figsize=(max(10, len(delegates) * 0.95 + 2),
+                                    max(5.5, len(hosts) * 0.6 + 1.5)))
+    im = ax.imshow(matrix, cmap=cmap, norm=TwoSlopeNorm(vmin=0, vcenter=1.0, vmax=vmax),
+                   aspect="auto")
+    ax.set_xticks(range(len(delegates)))
+    ax.set_xticklabels(delegates, rotation=45, ha="left", fontsize=9)
+    ax.set_yticks(range(len(hosts)))
+    ax.set_yticklabels(hosts, fontsize=9)
+    for i, h in enumerate(hosts):
+        for j, c in enumerate(delegates):
+            r = by_pair.get((h, c))
+            if r and r["eligible"] and r["presence_ratio"] is not None:
+                ax.text(j, i, f"{r['presence_ratio']:.2f}", ha="center", va="center",
+                        fontsize=8, color="white" if r["presence_ratio"] < 0.45 else "black")
+    ax.set_xlabel("Delegate country (confirmed F2F, owner basis)")
+    ax.set_ylabel("Host country")
+    ax.set_title(title)
+    fig.colorbar(im, ax=ax, label="Actual / expected F2F presence (1.0 = baseline)")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+    def _settings() -> dict:
+        s = {"presence": "confirmed_f2f", "basis": "owner",
+             "denominator": "non-host-country confirmed-F2F people",
+             "baseline": "nearest non-host meetings around each hosted meeting "
+                         "(era-matched; see sidecar coverage)",
+             "min_hosted_meetings": _NEGATIVE_HOST_DEFAULTS["min_hosted"],
+             "min_baseline_meetings": _NEGATIVE_HOST_DEFAULTS["min_baseline"],
+             "min_expected_people": _NEGATIVE_HOST_DEFAULTS["min_expected"],
+             "dpi": 150}
+        s.update(payload.get("coverage", {}))
+        s.update(settings)
+        return s
+
+    write_sidecar(out, chart_class, _settings(), _NEGATIVE_HOST_FIELDS, rows)
+    return out
+
+
+_NEGATIVE_HOST_DEFAULTS = {"min_hosted": 2, "min_baseline": 3, "min_expected": 10.0}
+
+
+def negative_host_effect_chart(data, att, out_dir):
+    payload = C.negative_host_effect(data, att, att["matched"])
+    out = Path(out_dir) / "negative_host_effect.png"
+    n_eligible = sum(1 for r in payload["rows"] if r["eligible"])
+    return _negative_host_effect_heatmap(
+        payload, out, "negative_host_effect",
+        "Negative host effect on confirmed F2F attendance (matched SA3 meetings)\n"
+        f"cell = actual / expected presence vs non-host baseline; "
+        f"{payload['coverage']['meetings_used']} meetings used, "
+        f"{n_eligible} eligible pairs (grey = insufficient data)",
+        {"scope": "SA3 matched meetings", "figsize": "auto"})
+
+
+def negative_host_effect_all_chart(payload, out_dir):
+    out = Path(out_dir) / "negative_host_effect_all.png"
+    n_eligible = sum(1 for r in payload["rows"] if r["eligible"])
+    return _negative_host_effect_heatmap(
+        payload, out, "negative_host_effect_all",
+        "Negative host effect on confirmed F2F attendance (all 3GPP groups)\n"
+        f"cell = actual / expected presence vs non-host baseline; "
+        f"{payload['coverage']['meetings_used']} meetings used, "
+        f"{n_eligible} eligible pairs (grey = insufficient data)",
+        {"scope": "all 3GPP groups", "figsize": "auto"})
+
+
 def company_efficiency_chart(data, att, out_dir, top=25):
     matched = set(att["matched"])
     contrib = {r["key"]: r["value"] for r in C.totals(data.parts, "company", meeting_labels=matched)}
@@ -705,7 +819,11 @@ def render_all(data, att, out_dir: str | Path) -> list[Path]:
             # written as a side effect of country_leverage (zoom variant)
             out_dir / "country_leverage_zoom.png",
             host_effect_chart(data, att, out_dir),
+            negative_host_effect_chart(data, att, out_dir),
             company_efficiency_chart(data, att, out_dir),
             presence_effect_chart(data, att, out_dir),
         ]
+        neg_all = att.get("negative_host_all")
+        if neg_all and neg_all.get("rows"):
+            paths.append(negative_host_effect_all_chart(neg_all, out_dir))
     return paths

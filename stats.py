@@ -363,9 +363,11 @@ def _render_countries(out: Path, quiet: bool, data_dir: Path | None = None,
     con = country_connect(db)
     try:
         matched = contrib_analytics.match_attendance_meetings(con, data.meetings)
-        att = contrib_analytics.attendance_tables(con, matched) if matched else None
+        att = (contrib_analytics.attendance_tables(con, matched, presence="confirmed_f2f")
+               if matched else None)
         if att is not None:
             att["cross_group"] = contrib_analytics.cross_group_footprint(data.parts, con)
+            att["negative_host_all"] = contrib_analytics.negative_host_effect_all_groups(con)
         contrib_render.render_all(data, att, out)
     finally:
         con.close()

@@ -703,3 +703,199 @@ def host_effect(data: ContributionData, matched: dict[str, dict]) -> list[dict]:
     for row in rows:
         del row["_share"]
     return rows
+
+
+# --------------------------------------------------------------------------
+# Negative host effect: confirmed-F2F presence of delegate countries at
+# meetings hosted in a country where they are (relatively) absent.
+# --------------------------------------------------------------------------
+
+_UNRESOLVED_KEYS = ("(unresolved)", "unresolved")
+
+
+def _negative_host_effect_rows(meetings: list[dict], top_countries: int = 12,
+                               baseline_window: int = 8, min_hosted: int = 2,
+                               min_baseline: int = 3,
+                               min_expected: float = 10.0) -> dict:
+    """Pairwise host x delegate-country presence ratios (confirmed F2F only).
+
+    ``meetings`` is a chronological list of ``{label, date, host_country,
+    people}`` with known host country and at least one attendee; ``people``
+    maps owner country -> distinct confirmed-F2F people. For each host ``H``
+    and delegate country ``C != H`` the actual share is C's pooled people at
+    H-hosted meetings over all *non-H* people there (excluding H from the
+    denominator, so the host's own home boost cannot mechanically deflate
+    everyone else); the baseline is the same share pooled over the union of
+    the nearest ``baseline_window`` non-H meetings around each hosted meeting
+    (era-matched, as in ``host_effect``). A pair is eligible only with at
+    least ``min_hosted`` hosted meetings, ``min_baseline`` baseline meetings
+    and ``min_expected`` baseline-expected people at the hosted meetings;
+    ineligible pairs carry the ratio as None plus a ``mask_reason``.
+    """
+    totals: Counter = Counter()
+    for m in meetings:
+        for c, n in m["people"].items():
+            if c not in _UNRESOLVED_KEYS:
+                totals[c] += n
+    delegates = [c for c, _ in totals.most_common(top_countries)]
+
+    hosts: list[str] = []
+    seen: set[str] = set()
+    for m in meetings:
+        if m["host_country"] not in seen:
+            seen.add(m["host_country"])
+            hosts.append(m["host_country"])
+    hosted_people = {h: sum(sum(m["people"].values()) for m in meetings
+                            if m["host_country"] == h) for h in hosts}
+    hosts.sort(key=lambda h: (-sum(1 for m in meetings if m["host_country"] == h),
+                              -hosted_people[h], h))
+
+    def pooled(pool: list[dict], host: str) -> tuple[Counter, int]:
+        counts: Counter = Counter()
+        nonhost_total = 0
+        for m in pool:
+            for c, n in m["people"].items():
+                if c in _UNRESOLVED_KEYS or c == host:
+                    continue
+                counts[c] += n
+                nonhost_total += n
+        return counts, nonhost_total
+
+    rows: list[dict] = []
+    for host in hosts:
+        hosted_pos = [i for i, m in enumerate(meetings) if m["host_country"] == host]
+        candidates = [i for i, m in enumerate(meetings) if m["host_country"] != host]
+        baseline_pos: set[int] = set()
+        for i in hosted_pos:
+            nearest = sorted(candidates, key=lambda j: (abs(j - i), j))
+            baseline_pos.update(nearest[:baseline_window])
+        hosted = [meetings[i] for i in hosted_pos]
+        baseline = [meetings[i] for i in sorted(baseline_pos)]
+        actual_counts, actual_total = pooled(hosted, host)
+        base_counts, base_total = pooled(baseline, host)
+        for country in delegates:
+            actual = actual_counts.get(country, 0)
+            base = base_counts.get(country, 0)
+            actual_share = 100 * actual / actual_total if actual_total else None
+            base_share = 100 * base / base_total if base_total else None
+            expected = (base_share / 100 * actual_total
+                        if base_share is not None else None)
+            ratio = actual / expected if expected else None
+            reasons: list[str] = []
+            if country == host:
+                reasons.append("host_country")
+            if len(hosted) < min_hosted:
+                reasons.append("few_hosted_meetings")
+            if len(baseline) < min_baseline:
+                reasons.append("few_baseline_meetings")
+            if expected is None or expected < min_expected:
+                reasons.append("small_expected")
+            eligible = not reasons
+            rows.append({
+                "host_country": host,
+                "delegate_country": country,
+                "eligible": eligible,
+                "mask_reason": ";".join(reasons),
+                "n_hosted_meetings": len(hosted),
+                "hosted_meetings": ";".join(m["label"] for m in hosted),
+                "n_baseline_meetings": len(baseline),
+                "actual_people": actual,
+                "expected_people": round(expected, 1) if expected is not None else None,
+                "baseline_people": base,
+                "actual_share_pct": round(actual_share, 2) if actual_share is not None else None,
+                "baseline_share_pct": round(base_share, 2) if base_share is not None else None,
+                "presence_ratio": round(ratio, 3) if eligible and ratio is not None else None,
+                "deficit_pp": (round(actual_share - base_share, 2)
+                               if eligible and actual_share is not None
+                               and base_share is not None else None),
+            })
+    return {"rows": rows, "delegate_countries": delegates, "hosts": hosts,
+            "meetings_used": len(meetings)}
+
+
+def negative_host_effect(data: ContributionData, att: dict,
+                         matched: dict[str, dict], **kwargs) -> dict:
+    """SA3 negative host effect from ``attendance_tables`` (confirmed F2F).
+
+    Meetings are taken in registry order; online and unknown-location
+    meetings are excluded (and counted in the returned coverage).
+    """
+    people_by_meeting = att.get("by_meeting_people_country", {}) if att else {}
+    meetings: list[dict] = []
+    excluded = {"online": 0, "unknown_location": 0, "unmatched": 0, "no_f2f": 0}
+    for meta in data.meetings:
+        m = matched.get(meta.label)
+        if not m:
+            excluded["unmatched"] += 1
+            continue
+        if m.get("online"):
+            excluded["online"] += 1
+            continue
+        host = location_country(m.get("location"))
+        if not host:
+            excluded["unknown_location"] += 1
+            continue
+        people = Counter({c: n for c, n in people_by_meeting.get(meta.label, {}).items()
+                          if c not in _UNRESOLVED_KEYS})
+        if not people:
+            excluded["no_f2f"] += 1
+            continue
+        meetings.append({"label": meta.label, "date": meta.date,
+                         "host_country": host, "people": people})
+    payload = _negative_host_effect_rows(meetings, **kwargs)
+    payload["coverage"] = {"meetings_total": len(data.meetings),
+                           "meetings_used": payload["meetings_used"],
+                           **excluded}
+    return payload
+
+
+def negative_host_effect_all_groups(con: sqlite3.Connection, **kwargs) -> dict:
+    """Negative host effect over all 3GPP groups, confirmed F2F only.
+
+    Uses the full portal DB (not just SA3-matched meetings). Meetings whose
+    location does not map to a country via ``LOCATION_COUNTRY`` (SA3 host
+    cities) or that are online are excluded and counted in the coverage.
+    """
+    kwargs.setdefault("baseline_window", 25)
+    people_rows = con.execute("""
+        SELECT m.meeting_id, o.owner_country AS country,
+               COUNT(DISTINCT a.person_id) AS people
+        FROM attendance a
+        JOIN meeting m ON m.meeting_id = a.meeting_id
+        JOIN org_ownership o ON o.org_id = a.hiring_org_id AND o.version = 1
+        WHERE m.cancelled = 0 AND a.presence_type = 2 AND a.presence_confirmed = 1
+        GROUP BY m.meeting_id, o.owner_country
+    """).fetchall()
+    by_meeting: dict[int, Counter] = defaultdict(Counter)
+    for r in people_rows:
+        country = config.display_name(r["country"])
+        if country not in _UNRESOLVED_KEYS and r["people"]:
+            by_meeting[r["meeting_id"]][country] += r["people"]
+
+    meetings: list[dict] = []
+    excluded = {"online": 0, "unknown_location": 0, "no_f2f": 0}
+    total = 0
+    for r in con.execute("SELECT * FROM meeting WHERE cancelled = 0"):
+        total += 1
+        people = by_meeting.get(r["meeting_id"], Counter())
+        if r["online"]:
+            excluded["online"] += 1
+            continue
+        host = location_country(r["location"])
+        if not host:
+            excluded["unknown_location"] += 1
+            continue
+        if not people:
+            excluded["no_f2f"] += 1
+            continue
+        label = r["short_title"] or r["title"] or f"meeting#{r['meeting_id']}"
+        meetings.append({"label": label, "date": r["start_date"],
+                         "host_country": host, "people": Counter(people),
+                         "_id": r["meeting_id"]})
+    meetings.sort(key=lambda m: (m["date"] or "", m["_id"]))
+    for m in meetings:
+        del m["_id"]
+    payload = _negative_host_effect_rows(meetings, **kwargs)
+    payload["coverage"] = {"meetings_total": total,
+                           "meetings_used": payload["meetings_used"], **excluded}
+    return payload
