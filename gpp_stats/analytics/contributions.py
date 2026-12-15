@@ -876,14 +876,15 @@ def negative_host_effect(data: ContributionData, att: dict,
     return payload
 
 
-def negative_host_effect_all_groups(con: sqlite3.Connection, **kwargs) -> dict:
-    """Negative host effect over all 3GPP groups, confirmed F2F only.
+def _all_groups_meetings(con: sqlite3.Connection):
+    """Usable all-groups meetings plus coverage, globally and per start year.
 
-    Uses the full portal DB (not just SA3-matched meetings). Meetings whose
-    location does not map to a country via ``LOCATION_COUNTRY`` (SA3 host
-    cities) or that are online are excluded and counted in the coverage.
+    Returns ``(meetings, coverage, by_year_coverage)`` where ``coverage`` is
+    the whole-DB ``{meetings_total, online, unknown_location, no_f2f}``
+    counts and ``by_year_coverage`` maps each 4-digit start year to the same
+    counts restricted to meetings starting in that year, so a per-year
+    payload's coverage sums within its year.
     """
-    kwargs.setdefault("baseline_window", 25)
     people_rows = con.execute("""
         SELECT m.meeting_id, o.owner_country AS country,
                COUNT(DISTINCT a.person_id) AS people
@@ -901,19 +902,28 @@ def negative_host_effect_all_groups(con: sqlite3.Connection, **kwargs) -> dict:
 
     meetings: list[dict] = []
     excluded = {"online": 0, "unknown_location": 0, "no_f2f": 0}
+    by_year_coverage: dict[str, dict] = {}
     total = 0
     for r in con.execute("SELECT * FROM meeting WHERE cancelled = 0"):
         total += 1
+        year_key = (r["start_date"] or "")[:4]
+        bucket = by_year_coverage.setdefault(
+            year_key, {"meetings_total": 0, "online": 0,
+                       "unknown_location": 0, "no_f2f": 0})
+        bucket["meetings_total"] += 1
         people = by_meeting.get(r["meeting_id"], Counter())
         if r["online"]:
             excluded["online"] += 1
+            bucket["online"] += 1
             continue
         host = location_country(r["location"])
         if not host:
             excluded["unknown_location"] += 1
+            bucket["unknown_location"] += 1
             continue
         if not people:
             excluded["no_f2f"] += 1
+            bucket["no_f2f"] += 1
             continue
         label = r["short_title"] or r["title"] or f"meeting#{r['meeting_id']}"
         meetings.append({"label": label, "date": r["start_date"],
@@ -922,7 +932,73 @@ def negative_host_effect_all_groups(con: sqlite3.Connection, **kwargs) -> dict:
     meetings.sort(key=lambda m: (m["date"] or "", m["_id"]))
     for m in meetings:
         del m["_id"]
+    coverage = {"meetings_total": total, **excluded}
+    return meetings, coverage, by_year_coverage
+
+
+def _all_groups_payload(meetings: list[dict], coverage: dict, year, kwargs: dict) -> dict:
     payload = _negative_host_effect_rows(meetings, **kwargs)
-    payload["coverage"] = {"meetings_total": total,
-                           "meetings_used": payload["meetings_used"], **excluded}
+    payload["coverage"] = {"meetings_total": coverage["meetings_total"],
+                           "meetings_used": payload["meetings_used"],
+                           "online": coverage["online"],
+                           "unknown_location": coverage["unknown_location"],
+                           "no_f2f": coverage["no_f2f"]}
+    payload["year"] = year
     return payload
+
+
+def _all_groups_payloads(con: sqlite3.Connection, kwargs: dict):
+    """``(overall, by_year)`` payloads from one DB pass (see below)."""
+    kwargs.setdefault("baseline_window", 25)
+    meetings, coverage, by_year_coverage = _all_groups_meetings(con)
+    overall = _all_groups_payload(meetings, coverage, None, kwargs)
+    by_year: dict[int, dict] = {}
+    for year_key in sorted(k for k in by_year_coverage
+                           if len(k) == 4 and k.isdigit()):
+        subset = [m for m in meetings if (m["date"] or "")[:4] == year_key]
+        if not subset:
+            continue
+        by_year[int(year_key)] = _all_groups_payload(
+            subset, by_year_coverage[year_key], int(year_key), kwargs)
+    return overall, by_year
+
+
+def negative_host_effect_all_groups(con: sqlite3.Connection, year=None, **kwargs) -> dict:
+    """Negative host effect over all 3GPP groups, confirmed F2F only.
+
+    Uses the full portal DB (not just SA3-matched meetings). Meetings whose
+    location does not map to a country via ``LOCATION_COUNTRY`` (SA3 host
+    cities) or that are online are excluded and counted in the coverage.
+
+    With ``year`` (e.g. ``2025``), only meetings starting in that calendar
+    year are pooled -- actual *and* baseline meetings alike -- and the
+    coverage counts only that year's meetings. The default (``year=None``)
+    is the pooled whole-period stat and is unchanged.
+    """
+    kwargs.setdefault("baseline_window", 25)
+    meetings, coverage, by_year_coverage = _all_groups_meetings(con)
+    if year is None:
+        return _all_groups_payload(meetings, coverage, None, kwargs)
+    year_key = str(year)
+    subset = [m for m in meetings if (m["date"] or "")[:4] == year_key]
+    counts = by_year_coverage.get(
+        year_key, {"meetings_total": 0, "online": 0,
+                   "unknown_location": 0, "no_f2f": 0})
+    return _all_groups_payload(subset, counts, year, kwargs)
+
+
+def negative_host_effect_all_groups_by_year(con: sqlite3.Connection, **kwargs) -> dict:
+    """Per-calendar-year negative host effect over all 3GPP groups.
+
+    Returns ``{year: payload}`` (int years, ascending) with the same
+    definition and thresholds as :func:`negative_host_effect_all_groups`,
+    computed within each year alone. Years with no usable meeting are
+    omitted. Independent of the pooled overall payload.
+    """
+    return _all_groups_payloads(con, kwargs)[1]
+
+
+def negative_host_effect_all_groups_with_by_year(
+        con: sqlite3.Connection, **kwargs) -> tuple[dict, dict]:
+    """``(overall, by_year)`` negative-host-effect payloads, one DB pass."""
+    return _all_groups_payloads(con, kwargs)

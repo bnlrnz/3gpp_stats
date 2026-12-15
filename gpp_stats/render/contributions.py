@@ -116,6 +116,17 @@ DESCRIPTIONS = {
         "meetings whose location maps to a known country are included (see sidecar coverage); "
         "confirmed F2F attendance only."
     ),
+    "negative_host_effect_all_by_year": (
+        "Per-calendar-year variant of negative_host_effect_all: one heatmap per meeting start "
+        "year, same confirmed-F2F presence-ratio definition and thresholds, but pooled only over "
+        "meetings starting in that year (actual and baseline meetings alike; the year and period "
+        "are in the title and sidecar settings, and coverage counts only that year's meetings). "
+        "Read like negative_host_effect_all, but note the major delegate countries are selected "
+        "within the year, so columns can differ between years, and sparse years/hosts fall grey "
+        "more often. All years share one fixed colour scale (vmax 2.0, recorded in the sidecar) so "
+        "colours are comparable across years. The pooled negative_host_effect_all chart over the "
+        "complete period is generated unchanged alongside these files."
+    ),
     "company_efficiency": (
         "Scatter per company: clean contributions (y, weighted 1/n) vs distinct confirmed face-to-face "
         "delegates summed per matched meeting (x); bubble size = meetings attended. Read: upper-left = "
@@ -508,7 +519,7 @@ _NEGATIVE_HOST_FIELDS = ["host_country", "delegate_country", "eligible", "mask_r
                          "deficit_pp"]
 
 
-def _negative_host_effect_heatmap(payload, out: Path, chart_class, title, settings):
+def _negative_host_effect_heatmap(payload, out: Path, chart_class, title, settings, vmax=None):
     rows = payload["rows"]
     hosts = payload["hosts"]
     delegates = payload["delegate_countries"]
@@ -536,7 +547,10 @@ def _negative_host_effect_heatmap(payload, out: Path, chart_class, title, settin
             if r and r["eligible"] and r["presence_ratio"] is not None:
                 matrix[i, j] = r["presence_ratio"]
     finite = matrix[np.isfinite(matrix)]
-    vmax = float(min(max(finite.max() if finite.size else 1.0, 1.25), 2.0))
+    # Default keeps the historic per-chart scale; callers may pin vmax
+    # (the by-year family does, so colours stay comparable across years).
+    vmax = float(vmax) if vmax is not None else float(
+        min(max(finite.max() if finite.size else 1.0, 1.25), 2.0))
     # Red = fewer attendances than usual (ratio -> 0), green = more than
     # usual (ratio -> vmax), neutral at the 1.0 baseline (TwoSlopeNorm maps
     # the centre value to 0.5 of the colormap).
@@ -624,6 +638,33 @@ def negative_host_effect_all_chart(payload, out_dir):
         f"{payload['coverage']['meetings_used']} meetings used, "
         f"{n_eligible} eligible pairs (grey = insufficient data)",
         {"scope": "all 3GPP groups", "figsize": "auto"})
+
+
+# Fixed colour-scale cap for the by-year family: every year uses vmax=2.0
+# (the historic per-chart cap), so red/green mean the same thing in each file.
+_NEGATIVE_HOST_BY_YEAR_VMAX = 2.0
+
+
+def negative_host_effect_all_year_chart(payload, year, out_dir):
+    """One calendar-year negative-host-effect (all groups) heatmap."""
+    out = Path(out_dir) / f"negative_host_effect_all_{year}.png"
+    n_eligible = sum(1 for r in payload["rows"] if r["eligible"])
+    return _negative_host_effect_heatmap(
+        payload, out, "negative_host_effect_all_by_year",
+        f"Negative host effect on confirmed F2F attendance (all 3GPP groups, {year})\n"
+        f"cell = actual / expected presence vs non-host baseline; "
+        f"{payload['coverage']['meetings_used']} meetings used in {year}, "
+        f"{n_eligible} eligible pairs (grey = insufficient data)",
+        {"scope": "all 3GPP groups", "year": year,
+         "period": f"{year}-01-01..{year}-12-31 (by meeting start date)",
+         "color_scale_vmax": _NEGATIVE_HOST_BY_YEAR_VMAX, "figsize": "auto"},
+        vmax=_NEGATIVE_HOST_BY_YEAR_VMAX)
+
+
+def negative_host_effect_all_by_year_charts(by_year, out_dir):
+    """Write one ``negative_host_effect_all_<year>.png`` per year, ascending."""
+    return [negative_host_effect_all_year_chart(payload, year, out_dir)
+            for year, payload in sorted(by_year.items())]
 
 
 def company_efficiency_chart(data, att, out_dir, top=25):
@@ -873,4 +914,9 @@ def render_all(data, att, out_dir: str | Path) -> list[Path]:
         neg_all = att.get("negative_host_all")
         if neg_all and neg_all.get("rows"):
             paths.append(negative_host_effect_all_chart(neg_all, out_dir))
+        # Additive per-year views; the pooled chart above is unchanged and
+        # is written first. Absent by_year payloads keep old behaviour.
+        neg_by_year = att.get("negative_host_all_by_year")
+        if neg_by_year:
+            paths += negative_host_effect_all_by_year_charts(neg_by_year, out_dir)
     return paths

@@ -366,11 +366,84 @@ def test_negative_host_effect_all_groups(tmp_path):
     con.close()
 
 
+def test_negative_host_effect_all_groups_by_year(tmp_path):
+    from gpp_stats.db import connect
+
+    con = connect(tmp_path / "neg_by_year.sqlite")
+    org_ids = {}
+    for i, country in enumerate(("China", "Germany", "United States"), start=1):
+        con.execute("INSERT INTO org VALUES (?, ?, 'member')", (i, f"{country}Co"))
+        con.execute("INSERT INTO org_ownership (org_id, version, owner_country,"
+                    " method, confidence, decided_at) VALUES (?, 1, ?, 'test', 1, '2024-01-01')",
+                    (i, country))
+        org_ids[country] = i
+    person = [0]
+
+    def add_meeting(mid, date, city, online, counts):
+        con.execute("INSERT INTO meeting VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (mid, mid, "SA3", "SA3", "OR", f"SA3#{mid}", f"SA3#{mid}",
+                     date, None, city, online, None, 0, 0, None, 1.0))
+        for country, n in counts.items():
+            for _ in range(n):
+                person[0] += 1
+                con.execute("INSERT INTO attendance (person_id, meeting_id, hiring_org_id,"
+                            " presence_type, presence_confirmed, resolution_version)"
+                            " VALUES (?, ?, ?, 2, 1, 1)",
+                            (person[0], mid, org_ids[country]))
+
+    berlin = {"China": 100, "Germany": 900}
+    dallas = {"United States": 800, "China": 10, "Germany": 190}
+    for mid in (1, 2, 3):
+        add_meeting(mid, f"2024-0{mid}-01", "Berlin", 0, berlin)
+    for mid in (4, 5):
+        add_meeting(mid, f"2024-0{mid}-01", "Dallas", 0, dallas)
+    add_meeting(6, "2024-06-01", "Atlantis", 0, {"Germany": 50})   # unknown, 2024
+    for mid in (7, 8, 9):
+        add_meeting(mid, f"2025-0{mid - 6}-01", "Berlin", 0, berlin)
+    for mid in (10, 11):
+        add_meeting(mid, f"2025-0{mid - 6}-01", "Dallas", 0, dallas)
+    add_meeting(12, "2025-06-01", "Berlin", 1, {"Germany": 50})    # online, 2025
+    con.commit()
+
+    # Pooled overall (default) is unchanged in scope: both years together.
+    overall = C.negative_host_effect_all_groups(con)
+    assert overall["year"] is None
+    assert overall["coverage"] == {"meetings_total": 12, "meetings_used": 10,
+                                    "online": 1, "unknown_location": 1, "no_f2f": 0}
+    us_china = _neg_rows(overall)[("United States", "China")]
+    assert us_china["eligible"] and us_china["actual_people"] == 40
+    assert us_china["presence_ratio"] == 0.5
+
+    # Per-year payloads pool within their year alone, coverage included.
+    by_year = C.negative_host_effect_all_groups_by_year(con)
+    assert sorted(by_year) == [2024, 2025]
+    for year, excluded in ((2024, {"online": 0, "unknown_location": 1}),
+                           (2025, {"online": 1, "unknown_location": 0})):
+        payload = by_year[year]
+        assert payload["year"] == year
+        assert payload["coverage"]["meetings_total"] == 6
+        assert payload["coverage"]["meetings_used"] == 5
+        for key, value in excluded.items():
+            assert payload["coverage"][key] == value, (year, key)
+        row = _neg_rows(payload)[("United States", "China")]
+        assert row["eligible"] and row["actual_people"] == 20
+        assert row["expected_people"] == 40.0 and row["presence_ratio"] == 0.5
+
+    # Single-year selection and the combined one-pass helper agree.
+    only_2025 = C.negative_host_effect_all_groups(con, year=2025)
+    assert only_2025["year"] == 2025 and only_2025["coverage"]["meetings_used"] == 5
+    combined, combined_by_year = C.negative_host_effect_all_groups_with_by_year(con)
+    assert combined["coverage"]["meetings_used"] == 10
+    assert sorted(combined_by_year) == [2024, 2025]
+    con.close()
+
+
 def test_negative_host_effect_chart_sidecars(tmp_path):
     import csv as _csv
 
-    from gpp_stats.render.contributions import (negative_host_effect_all_chart,
-                                                 negative_host_effect_chart)
+    from gpp_stats.render.contributions import (
+        negative_host_effect_all_by_year_charts, negative_host_effect_all_chart,
+        negative_host_effect_all_year_chart, negative_host_effect_chart)
 
     data, att, matched = _neg_host_fixture()
     out = negative_host_effect_chart(data, att, tmp_path)
@@ -389,6 +462,19 @@ def test_negative_host_effect_chart_sidecars(tmp_path):
     assert out_all == tmp_path / "negative_host_effect_all.png" and out_all.exists()
     lines = out_all.with_suffix(".txt").read_text().splitlines()
     assert "# chart_class: negative_host_effect_all" in lines
+    assert "# year: " not in "".join(lines)
+
+    # Additive per-year chart: new file/class, overall file untouched.
+    out_year = negative_host_effect_all_year_chart(payload, 2024, tmp_path)
+    assert out_year == tmp_path / "negative_host_effect_all_2024.png" and out_year.exists()
+    lines = out_year.with_suffix(".txt").read_text().splitlines()
+    assert "# chart_class: negative_host_effect_all_by_year" in lines
+    assert "# year: 2024" in lines
+    assert "# period: 2024-01-01..2024-12-31 (by meeting start date)" in lines
+    assert out_all.exists()
+    paths = negative_host_effect_all_by_year_charts({2025: payload, 2024: payload}, tmp_path)
+    assert [p.name for p in paths] == ["negative_host_effect_all_2024.png",
+                                       "negative_host_effect_all_2025.png"]
 
 
 def test_negative_host_effect_major_countries_only():

@@ -373,7 +373,9 @@ def _render_countries(out: Path, quiet: bool, data_dir: Path | None = None,
                if matched else None)
         if att is not None:
             att["cross_group"] = contrib_analytics.cross_group_footprint(data.parts, con)
-            att["negative_host_all"] = contrib_analytics.negative_host_effect_all_groups(con)
+            (att["negative_host_all"],
+             att["negative_host_all_by_year"]) = (
+                contrib_analytics.negative_host_effect_all_groups_with_by_year(con))
         contrib_render.render_all(data, att, out)
     finally:
         con.close()
