@@ -728,7 +728,8 @@ def _negative_host_effect_rows(meetings: list[dict], top_countries: int = 12,
                                baseline_window: int = 8, min_hosted: int = 2,
                                min_baseline: int = 3,
                                min_expected: float = 30.0,
-                               min_delegate_share_pct: float = 2.0) -> dict:
+                               min_delegate_share_pct: float = 2.0,
+                               min_countries: int = 10) -> dict:
     """Pairwise host x delegate-country presence ratios (confirmed F2F only).
 
     ``meetings`` is a chronological list of ``{label, date, host_country,
@@ -740,9 +741,12 @@ def _negative_host_effect_rows(meetings: list[dict], top_countries: int = 12,
     everyone else); the baseline is the same share pooled over the union of
     the nearest ``baseline_window`` non-H meetings around each hosted meeting
     (era-matched, as in ``host_effect``). Only major delegate countries are
-    shown: the top ``top_countries`` by total confirmed-F2F people that also
-    reach ``min_delegate_share_pct`` of all delegates — small countries would
-    produce ratios from a handful of people. Host rows with no eligible cell
+    shown: the top ``top_countries`` by total confirmed-F2F people, keeping
+    at least the ``min_countries`` largest even if they fall below
+    ``min_delegate_share_pct`` of all delegates (usually China, US, UK,
+    Germany, India, Korea, Sweden, Finland, Spain, Italy, ...); beyond the
+    top ``min_countries`` a country must reach that share — small countries
+    would produce ratios from a handful of people. Host rows with no eligible cell
     are likewise dropped (listed in ``excluded_hosts``). A pair is eligible
     only with at least ``min_hosted`` hosted meetings, ``min_baseline``
     baseline meetings and ``min_expected`` baseline-expected people at the
@@ -755,8 +759,8 @@ def _negative_host_effect_rows(meetings: list[dict], top_countries: int = 12,
             if c not in _UNRESOLVED_KEYS:
                 totals[c] += n
     grand_total = sum(totals.values()) or 1
-    delegates = [c for c, n in totals.most_common(top_countries)
-                 if 100 * n / grand_total >= min_delegate_share_pct]
+    delegates = [c for rank, (c, n) in enumerate(totals.most_common(top_countries))
+                 if rank < min_countries or 100 * n / grand_total >= min_delegate_share_pct]
 
     hosts: list[str] = []
     seen: set[str] = set()

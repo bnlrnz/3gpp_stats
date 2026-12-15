@@ -394,26 +394,48 @@ def test_negative_host_effect_chart_sidecars(tmp_path):
 def test_negative_host_effect_major_countries_only():
     from collections import Counter
 
-    # Malta is 0.2% of delegates (<2%): excluded from the columns entirely.
-    # The single Toronto meeting is the only Canadian-hosted one and yields
-    # no eligible cell (China expected 20 < 30, and <2 hosted meetings):
-    # Canada is dropped from the host rows but reported as excluded.
+    # Malta is 0.2% of delegates (<2%, and beyond the top 10): excluded from
+    # the columns entirely. The single Toronto meeting is the only
+    # Canadian-hosted one and yields no eligible cell (China expected < 30,
+    # and <2 hosted meetings): Canada is dropped from the host rows but
+    # reported as excluded.
+    fillers = ["France", "Japan", "Netherlands", "Australia",
+               "Brazil", "Poland", "Norway", "Denmark"]
     meetings = []
     for k in range(3):
+        people = Counter({"China": 100, "Germany": 900, "Malta": 2})
+        people.update({c: 50 for c in fillers})
         meetings.append({"label": f"B{k}", "date": f"2024-0{k + 1}-01",
-                         "host_country": "Germany",
-                         "people": Counter({"China": 100, "Germany": 900, "Malta": 2})})
+                         "host_country": "Germany", "people": people})
     for k in range(2):
+        people = Counter({"United States": 800, "China": 10, "Germany": 190, "Malta": 2})
+        people.update({c: 20 for c in fillers})
         meetings.append({"label": f"D{k}", "date": f"2024-0{k + 4}-01",
-                         "host_country": "United States",
-                         "people": Counter({"United States": 800, "China": 10,
-                                            "Germany": 190, "Malta": 2})})
+                         "host_country": "United States", "people": people})
     meetings.append({"label": "T0", "date": "2024-06-01", "host_country": "Canada",
                      "people": Counter({"Canada": 990, "China": 10})})
     payload = C._negative_host_effect_rows(meetings)
     assert "Malta" not in payload["delegate_countries"]
     assert "China" in payload["delegate_countries"]
+    assert len(payload["delegate_countries"]) >= 10
     assert "Canada" not in payload["hosts"]
     assert "Canada" in payload["excluded_hosts"]
     assert all(r["host_country"] != "Canada" for r in payload["rows"])
     assert {r["delegate_country"] for r in payload["rows"]} == set(payload["delegate_countries"])
+
+
+def test_negative_host_effect_keeps_ten_largest_delegate_countries():
+    from collections import Counter
+
+    # Ranks 9-10 are below the 2% share cut (~1.2% / ~0.6%) but must still be
+    # shown (ten-largest guarantee); ranks 11-12 below 2% are excluded.
+    big = {f"Big{i}": 100 for i in range(1, 9)}
+    meetings = [{"label": f"M{k}", "date": f"2024-0{k + 1}-01", "host_country": "Germany",
+                 "people": Counter({**big, "Rank9": 10, "Rank10": 5,
+                                    "Rank11": 5, "Rank12": 5, "Germany": 5})}
+                for k in range(3)]
+    payload = C._negative_host_effect_rows(meetings)
+    delegates = payload["delegate_countries"]
+    assert "Rank9" in delegates and "Rank10" in delegates
+    assert "Rank11" not in delegates and "Rank12" not in delegates
+    assert len(delegates) == 10

@@ -94,8 +94,10 @@ DESCRIPTIONS = {
         "0), neutral near 1.0 = as usual, green = more than usual. Grey cells are insufficient "
         "data, cut off at fewer than 2 hosted meetings, fewer than 3 baseline meetings, or fewer "
         "than 30 baseline-expected people (see sidecar mask reasons); the diagonal is the host country "
-        "itself (the positive host effect, see host_effect). Only major delegate countries reaching "
-        "2% of all confirmed-F2F delegates are shown, and hosts with no eligible cell are dropped — "
+        "itself (the positive host effect, see host_effect). Only major delegate countries are "
+        "shown — at least the 10 largest by confirmed-F2F attendance always (e.g. China, US, UK, "
+        "Germany, India, Korea, Sweden, Finland, Spain, Italy), beyond those only countries "
+        "reaching 2% of all delegates — and hosts with no eligible cell are dropped — "
         "small countries would otherwise produce dramatic-looking ratios from a handful of people. "
         "Matched SA3 meetings only, confirmed F2F attendance only — online presence is not counted."
     ),
@@ -108,8 +110,9 @@ DESCRIPTIONS = {
         "rarely appear in person in that host country, consistent with visa/entry barriers for "
         "that pair. Colours: red = fewer attendances than usual (ratio towards 0), neutral near "
         "1.0 = as usual, green = more than usual. Grey = insufficient data (cutoff: fewer than 2 "
-        "hosted or 3 baseline meetings, or fewer than 30 baseline-expected people; delegate "
-        "countries below 2% of all delegates excluded). Only "
+        "hosted or 3 baseline meetings, or fewer than 30 baseline-expected people; at least the "
+        "10 largest delegate countries always shown, other countries below 2% of all delegates "
+        "excluded). Only "
         "meetings whose location maps to a known country are included (see sidecar coverage); "
         "confirmed F2F attendance only."
     ),
@@ -562,7 +565,8 @@ def _negative_host_effect_heatmap(payload, out: Path, chart_class, title, settin
         "Delegate country (confirmed F2F, owner basis)\n"
         f"Grey = insufficient data (cutoff: \u2265{d['min_hosted']} hosted, "
         f"\u2265{d['min_baseline']} baseline meetings, "
-        f"\u2265{d['min_expected']:g} expected people; delegate countries below "
+        f"\u2265{d['min_expected']:g} expected people; at least the "
+        f"{d['min_countries']} largest delegate countries always shown, others below "
         f"{d['min_delegate_share_pct']:g}% of all delegates excluded)")
     ax.set_ylabel("Host country")
     ax.set_title(title)
@@ -582,6 +586,7 @@ def _negative_host_effect_heatmap(payload, out: Path, chart_class, title, settin
              "min_baseline_meetings": _NEGATIVE_HOST_DEFAULTS["min_baseline"],
              "min_expected_people": _NEGATIVE_HOST_DEFAULTS["min_expected"],
              "min_delegate_share_pct": _NEGATIVE_HOST_DEFAULTS["min_delegate_share_pct"],
+             "min_delegate_countries": _NEGATIVE_HOST_DEFAULTS["min_countries"],
              "excluded_hosts": "; ".join(payload.get("excluded_hosts", [])),
              "dpi": 150}
         s.update(payload.get("coverage", {}))
@@ -593,7 +598,7 @@ def _negative_host_effect_heatmap(payload, out: Path, chart_class, title, settin
 
 
 _NEGATIVE_HOST_DEFAULTS = {"min_hosted": 2, "min_baseline": 3, "min_expected": 30.0,
-                           "min_delegate_share_pct": 2.0}
+                           "min_delegate_share_pct": 2.0, "min_countries": 10}
 
 
 def negative_host_effect_chart(data, att, out_dir):
