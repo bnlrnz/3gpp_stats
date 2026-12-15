@@ -92,8 +92,10 @@ DESCRIPTIONS = {
         "consistent with visa/entry barriers for that country pair, though distance, cost and "
         "travel policy also contribute. Grey cells have too few hosted/baseline meetings or too "
         "small an expected headcount (see sidecar mask reasons); the diagonal is the host country "
-        "itself (the positive host effect, see host_effect). Matched SA3 meetings only, confirmed "
-        "F2F attendance only — online presence is not counted."
+        "itself (the positive host effect, see host_effect). Only major delegate countries reaching "
+        "2% of all confirmed-F2F delegates are shown, and hosts with no eligible cell are dropped — "
+        "small countries would otherwise produce dramatic-looking ratios from a handful of people. "
+        "Matched SA3 meetings only, confirmed F2F attendance only — online presence is not counted."
     ),
     "negative_host_effect_all": (
         "All-3GPP-groups variant of negative_host_effect: rows are host countries, columns are "
@@ -502,6 +504,22 @@ def _negative_host_effect_heatmap(payload, out: Path, chart_class, title, settin
     rows = payload["rows"]
     hosts = payload["hosts"]
     delegates = payload["delegate_countries"]
+    if not hosts or not delegates:
+        fig, ax = plt.subplots(figsize=(10, 4))
+        ax.axis("off")
+        ax.text(0.5, 0.5, "insufficient data: no host x major-delegate pair\n"
+                          "meets the minimum-meeting / expected-people thresholds",
+                ha="center", va="center", fontsize=11)
+        ax.set_title(title)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(out, dpi=150, bbox_inches="tight")
+        plt.close(fig)
+        write_sidecar(out, chart_class,
+                      {"presence": "confirmed_f2f", "basis": "owner",
+                       "note": "no eligible host x major-delegate pairs",
+                       **payload.get("coverage", {}), **settings},
+                      _NEGATIVE_HOST_FIELDS, rows)
+        return out
     by_pair = {(r["host_country"], r["delegate_country"]): r for r in rows}
     matrix = np.full((len(hosts), len(delegates)), np.nan)
     for i, h in enumerate(hosts):
@@ -542,6 +560,8 @@ def _negative_host_effect_heatmap(payload, out: Path, chart_class, title, settin
              "min_hosted_meetings": _NEGATIVE_HOST_DEFAULTS["min_hosted"],
              "min_baseline_meetings": _NEGATIVE_HOST_DEFAULTS["min_baseline"],
              "min_expected_people": _NEGATIVE_HOST_DEFAULTS["min_expected"],
+             "min_delegate_share_pct": _NEGATIVE_HOST_DEFAULTS["min_delegate_share_pct"],
+             "excluded_hosts": "; ".join(payload.get("excluded_hosts", [])),
              "dpi": 150}
         s.update(payload.get("coverage", {}))
         s.update(settings)
@@ -551,7 +571,8 @@ def _negative_host_effect_heatmap(payload, out: Path, chart_class, title, settin
     return out
 
 
-_NEGATIVE_HOST_DEFAULTS = {"min_hosted": 2, "min_baseline": 3, "min_expected": 10.0}
+_NEGATIVE_HOST_DEFAULTS = {"min_hosted": 2, "min_baseline": 3, "min_expected": 30.0,
+                           "min_delegate_share_pct": 2.0}
 
 
 def negative_host_effect_chart(data, att, out_dir):

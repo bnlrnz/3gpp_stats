@@ -62,6 +62,7 @@ def test_portfolio_row_normalised():
 
 def test_location_country():
     assert C.location_country("Prague") == "Czechia"
+    assert C.location_country("Vancouver") == "Canada"
     assert C.location_country("Online") is None
     assert C.location_country(None) is None
 
@@ -307,9 +308,10 @@ def test_negative_host_effect_sa3():
     # Host's own country is never an eligible cell.
     assert not rows[("United States", "United States")]["eligible"]
     assert "host_country" in rows[("United States", "United States")]["mask_reason"]
-    # Germany/China: tiny expected count in Berlin -> masked, ratio withheld.
-    assert not rows[("Germany", "China")]["eligible"]
-    assert rows[("Germany", "China")]["presence_ratio"] is None
+    # Germany has no eligible cell (its only baseline meetings are the 2
+    # Dallas ones, and China is tiny there): dropped from the host rows.
+    assert ("Germany", "China") not in rows
+    assert "Germany" in payload["excluded_hosts"] and "Germany" not in payload["hosts"]
 
 
 def test_negative_host_effect_all_groups(tmp_path):
@@ -387,3 +389,31 @@ def test_negative_host_effect_chart_sidecars(tmp_path):
     assert out_all == tmp_path / "negative_host_effect_all.png" and out_all.exists()
     lines = out_all.with_suffix(".txt").read_text().splitlines()
     assert "# chart_class: negative_host_effect_all" in lines
+
+
+def test_negative_host_effect_major_countries_only():
+    from collections import Counter
+
+    # Malta is 0.2% of delegates (<2%): excluded from the columns entirely.
+    # The single Toronto meeting is the only Canadian-hosted one and yields
+    # no eligible cell (China expected 20 < 30, and <2 hosted meetings):
+    # Canada is dropped from the host rows but reported as excluded.
+    meetings = []
+    for k in range(3):
+        meetings.append({"label": f"B{k}", "date": f"2024-0{k + 1}-01",
+                         "host_country": "Germany",
+                         "people": Counter({"China": 100, "Germany": 900, "Malta": 2})})
+    for k in range(2):
+        meetings.append({"label": f"D{k}", "date": f"2024-0{k + 4}-01",
+                         "host_country": "United States",
+                         "people": Counter({"United States": 800, "China": 10,
+                                            "Germany": 190, "Malta": 2})})
+    meetings.append({"label": "T0", "date": "2024-06-01", "host_country": "Canada",
+                     "people": Counter({"Canada": 990, "China": 10})})
+    payload = C._negative_host_effect_rows(meetings)
+    assert "Malta" not in payload["delegate_countries"]
+    assert "China" in payload["delegate_countries"]
+    assert "Canada" not in payload["hosts"]
+    assert "Canada" in payload["excluded_hosts"]
+    assert all(r["host_country"] != "Canada" for r in payload["rows"])
+    assert {r["delegate_country"] for r in payload["rows"]} == set(payload["delegate_countries"])

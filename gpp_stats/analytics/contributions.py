@@ -55,6 +55,17 @@ LOCATION_COUNTRY = {
     "Harbin": "China", "Ljubljana": "Slovenia", "Belgrade": "Serbia",
     "Wroclaw": "Poland", "Dubrovnik": "Croatia", "Sevilla": "Spain",
     "Tenerife - Santa Cruz": "Spain",
+    # Additional unambiguous host cities seen in all-groups portal data
+    # (the SA3-only charts above never reach most of these).
+    "Vancouver": "Canada", "Toronto": "Canada", "Montreal": "Canada",
+    "Ottawa": "Canada", "Yokohama": "Japan", "Tokyo": "Japan",
+    "Paris": "France", "London": "United Kingdom", "Madrid": "Spain",
+    "Brussels": "Belgium", "Helsinki": "Finland", "Copenhagen": "Denmark",
+    "Oslo": "Norway", "Zurich": "Switzerland", "Geneva": "Switzerland",
+    "Taipei": "Taiwan", "Seoul": "Korea (Republic of)",
+    "Beijing": "China", "Shanghai": "China", "Shenzhen": "China",
+    "Melbourne": "Australia", "New York": "United States",
+    "Los Angeles": "United States", "Austin": "United States",
 }
 
 # US city names that appear in older portal data.
@@ -716,7 +727,8 @@ _UNRESOLVED_KEYS = ("(unresolved)", "unresolved")
 def _negative_host_effect_rows(meetings: list[dict], top_countries: int = 12,
                                baseline_window: int = 8, min_hosted: int = 2,
                                min_baseline: int = 3,
-                               min_expected: float = 10.0) -> dict:
+                               min_expected: float = 30.0,
+                               min_delegate_share_pct: float = 2.0) -> dict:
     """Pairwise host x delegate-country presence ratios (confirmed F2F only).
 
     ``meetings`` is a chronological list of ``{label, date, host_country,
@@ -727,17 +739,24 @@ def _negative_host_effect_rows(meetings: list[dict], top_countries: int = 12,
     denominator, so the host's own home boost cannot mechanically deflate
     everyone else); the baseline is the same share pooled over the union of
     the nearest ``baseline_window`` non-H meetings around each hosted meeting
-    (era-matched, as in ``host_effect``). A pair is eligible only with at
-    least ``min_hosted`` hosted meetings, ``min_baseline`` baseline meetings
-    and ``min_expected`` baseline-expected people at the hosted meetings;
-    ineligible pairs carry the ratio as None plus a ``mask_reason``.
+    (era-matched, as in ``host_effect``). Only major delegate countries are
+    shown: the top ``top_countries`` by total confirmed-F2F people that also
+    reach ``min_delegate_share_pct`` of all delegates — small countries would
+    produce ratios from a handful of people. Host rows with no eligible cell
+    are likewise dropped (listed in ``excluded_hosts``). A pair is eligible
+    only with at least ``min_hosted`` hosted meetings, ``min_baseline``
+    baseline meetings and ``min_expected`` baseline-expected people at the
+    hosted meetings; ineligible pairs carry the ratio as None plus a
+    ``mask_reason``.
     """
     totals: Counter = Counter()
     for m in meetings:
         for c, n in m["people"].items():
             if c not in _UNRESOLVED_KEYS:
                 totals[c] += n
-    delegates = [c for c, _ in totals.most_common(top_countries)]
+    grand_total = sum(totals.values()) or 1
+    delegates = [c for c, n in totals.most_common(top_countries)
+                 if 100 * n / grand_total >= min_delegate_share_pct]
 
     hosts: list[str] = []
     seen: set[str] = set()
@@ -809,7 +828,11 @@ def _negative_host_effect_rows(meetings: list[dict], top_countries: int = 12,
                                if eligible and actual_share is not None
                                and base_share is not None else None),
             })
-    return {"rows": rows, "delegate_countries": delegates, "hosts": hosts,
+    eligible_hosts = [h for h in hosts
+                      if any(r["eligible"] for r in rows if r["host_country"] == h)]
+    rows = [r for r in rows if r["host_country"] in eligible_hosts]
+    return {"rows": rows, "delegate_countries": delegates, "hosts": eligible_hosts,
+            "excluded_hosts": [h for h in hosts if h not in eligible_hosts],
             "meetings_used": len(meetings)}
 
 

@@ -431,7 +431,7 @@ into the output directory (or call `render_all` directly).
 | `country_outcomes.png`, `company_outcomes.png` | Positive/pending/negative mix of clean technical contributions |
 | `contribution_concentration.png` | Per-meeting HHI / top-5 shares of contributions (country + company) and of attendance |
 | `host_effect.png` | Host-country share of contributions per meeting |
-| `negative_host_effect.png` / `negative_host_effect_all.png` | Host × delegate-country heatmaps of confirmed-F2F presence ratios (actual vs non-host baseline, host excluded from denominators; SA3-matched and all-3GPP-groups variants). Cells ≪1 mean a country's delegates are largely absent in person in that host country — consistent with visa/entry barriers for the pair |
+| `negative_host_effect.png` / `negative_host_effect_all.png` | Host × delegate-country heatmaps of confirmed-F2F presence ratios (actual vs non-host baseline, host excluded from denominators; SA3-matched and all-3GPP-groups variants). Major delegate countries only (≥2% of delegates, ≥30 baseline-expected people per cell) so small-country noise doesn't dominate. Cells ≪1 mean a country's delegates are largely absent in person in that host country — consistent with visa/entry barriers for the pair |
 | `company_efficiency.png` | Clean contributions vs distinct F2F delegates per company (bubble = meetings attended) |
 | `country_spec_heatmap.png`, `company_spec_heatmap.png` | Row-normalised spec mix per country/company |
 | `country_wi_heatmap.png`, `company_wi_heatmap.png` | Row-normalised WI mix per country/company |
