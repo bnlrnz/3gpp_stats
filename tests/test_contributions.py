@@ -525,3 +525,103 @@ def test_negative_host_effect_keeps_ten_largest_delegate_countries():
     assert "Rank9" in delegates and "Rank10" in delegates
     assert "Rank11" not in delegates and "Rank12" not in delegates
     assert len(delegates) == 10
+
+
+def test_negative_host_effect_gov_columns():
+    from collections import Counter
+
+    # Same host/baseline structure as _neg_host_fixture, plus agency people.
+    meetings = []
+    for k in range(1, 4):
+        meetings.append({
+            "label": f"B{k}", "date": f"2024-0{k}-01", "host_country": "Germany",
+            "people": Counter({"China": 100, "Germany": 900}),
+            "gov_people": Counter({"US Gov": 10, "UK Gov": 15}),
+        })
+    for k in range(4, 6):
+        meetings.append({
+            "label": f"D{k}", "date": f"2024-0{k}-01", "host_country": "United States",
+            "people": Counter({"United States": 800, "China": 10, "Germany": 190}),
+            "gov_people": Counter({"US Gov": 1, "UK Gov": 3}),
+        })
+
+    payload = C._negative_host_effect_rows(meetings)
+    delegates = payload["delegate_countries"]
+    assert delegates[-2:] == ["US Gov", "UK Gov"]
+    assert payload["gov_delegates"] == ["US Gov", "UK Gov"]
+    rows = _neg_rows(payload)
+
+    # UK Gov at US-hosted meetings: baseline 45/3000 = 1.5%, expected
+    # 1.5% * 400 = 6.0 (<30 country cutoff, >=5 gov cutoff) -> eligible.
+    uk = rows[("United States", "UK Gov")]
+    assert uk["delegate_kind"] == "gov"
+    assert uk["eligible"] and uk["expected_people"] == 6.0
+    assert uk["actual_people"] == 6 and uk["presence_ratio"] == 1.0
+    assert rows[("United States", "China")]["expected_people"] == 40.0
+
+    # Gov's own home-host cell is the diagonal -> masked like the country.
+    us_gov = rows[("United States", "US Gov")]
+    assert not us_gov["eligible"]
+    assert "host_country" in us_gov["mask_reason"]
+
+    # Raising only the gov cutoff past the expected count masks gov cells
+    # without touching country cells.
+    tighter = _neg_rows(C._negative_host_effect_rows(meetings, min_expected_gov=7.0))
+    assert not tighter[("United States", "UK Gov")]["eligible"]
+    assert "small_expected" in tighter[("United States", "UK Gov")]["mask_reason"]
+    assert tighter[("United States", "China")]["presence_ratio"] == 0.5
+
+    # Gov overlays never change the country denominator or country ratios.
+    plain = [{k: v for k, v in m.items() if k != "gov_people"} for m in meetings]
+    plain_rows = _neg_rows(C._negative_host_effect_rows(plain))
+    assert plain_rows[("United States", "China")] == rows[("United States", "China")]
+
+
+def test_negative_host_effect_all_groups_gov_columns(tmp_path):
+    from gpp_stats.db import connect
+
+    con = connect(tmp_path / "neg_gov.sqlite")
+    org_ids = {}
+    for i, (name, country) in enumerate((
+            ("ChinaCo", "China"), ("GermanyCo", "Germany"), ("USCo", "United States"),
+            ("NCSC", "United Kingdom"), ("NIST", "United States")), start=1):
+        con.execute("INSERT INTO org VALUES (?, ?, 'member')", (i, name))
+        con.execute("INSERT INTO org_ownership (org_id, version, owner_country,"
+                    " method, confidence, decided_at) VALUES (?, 1, ?, 'test', 1, '2024-01-01')",
+                    (i, country))
+        org_ids[name] = i
+    person = [0]
+
+    def add_meeting(mid, city, people_by_org):
+        con.execute("INSERT INTO meeting VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (mid, mid, "SA3", "SA3", "OR", f"SA3#{mid}", f"SA3#{mid}",
+                    f"2024-0{mid}-01", None, city, 0, None, 0, 0, None, 1.0))
+        for org_name, n in people_by_org.items():
+            for _ in range(n):
+                person[0] += 1
+                con.execute("INSERT INTO attendance (person_id, meeting_id, hiring_org_id,"
+                            " presence_type, presence_confirmed, resolution_version)"
+                            " VALUES (?, ?, ?, 2, 1, 1)",
+                            (person[0], mid, org_ids[org_name]))
+
+    for mid in (1, 2, 3):
+        add_meeting(mid, "Berlin", {"ChinaCo": 100, "GermanyCo": 900,
+                                    "NCSC": 15, "NIST": 5})
+    for mid in (4, 5):
+        add_meeting(mid, "Dallas", {"USCo": 800, "ChinaCo": 10, "GermanyCo": 190,
+                                    "NCSC": 3, "NIST": 1})
+    con.commit()
+
+    # SA3 attendance_tables pathway exposes the same gov entity counts.
+    att = C.attendance_tables(con, {"SA3#1-Berlin": {"meeting_id": 1}})
+    assert att["by_meeting_gov_people"]["SA3#1-Berlin"]["UK Gov"] == 15
+    assert att["by_meeting_gov_people"]["SA3#1-Berlin"]["US Gov"] == 5
+
+    payload = C.negative_host_effect_all_groups(con)
+    assert payload["gov_delegates"] == ["US Gov", "UK Gov"]
+    rows = _neg_rows(payload)
+    uk = rows[("United States", "UK Gov")]
+    assert uk["eligible"] and uk["expected_people"] == 6.0 and uk["presence_ratio"] == 1.0
+    us_gov = rows[("United States", "US Gov")]
+    assert not us_gov["eligible"] and "host_country" in us_gov["mask_reason"]
+    con.close()

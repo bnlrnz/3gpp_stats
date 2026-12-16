@@ -287,11 +287,34 @@ def attendance_tables(con: sqlite3.Connection, matched: dict[str, dict],
         company_people[label][key] += r["people"]
         company_country.setdefault(key, config.display_name(r["country"]))
 
+    # Synthetic gov delegate entities: distinct people per meeting hired by
+    # agencies folded into uk gov / us gov (same vocabulary as cooperation).
+    org_group = _gov_org_labels(con)
+    gov_people: dict[str, Counter] = {}
+    if org_group:
+        org_ids = list(org_group)
+        placeholders = ",".join("?" * len(org_ids))
+        gov_rows = con.execute(f"""
+            SELECT DISTINCT a.meeting_id, a.person_id, a.hiring_org_id
+            FROM attendance a JOIN meeting m ON m.meeting_id = a.meeting_id
+            WHERE m.cancelled = 0 AND m.group_code = 'SA3' """ +
+            (f"AND {frag} " if frag else "") + f"""
+              AND a.hiring_org_id IN ({placeholders})""", org_ids).fetchall()
+        gov_sets: dict[str, dict[str, set]] = defaultdict(lambda: defaultdict(set))
+        for r in gov_rows:
+            label = id_to_label.get(r["meeting_id"])
+            if label is None:
+                continue
+            gov_sets[label][org_group[r["hiring_org_id"]]].add(r["person_id"])
+        gov_people = {label: Counter({group: len(people) for group, people in groups.items()})
+                      for label, groups in gov_sets.items()}
+
     return {
         "by_meeting_country": dict(by_country),
         "by_meeting_people_country": dict(people_country),
         "by_meeting_company": dict(by_company),
         "by_meeting_company_people": dict(company_people),
+        "by_meeting_gov_people": gov_people,
         "company_country": company_country,
         "matched": matched,
     }
@@ -472,6 +495,24 @@ US_GOV_KEYS = {
     "nist", "fbi", "cisa", "cisa ecd",
 }
 _GOV_GROUP = {k: "uk gov" for k in UK_GOV_KEYS} | {k: "us gov" for k in US_GOV_KEYS}
+# Display labels and home countries for the synthetic gov entities used as
+# delegate overlays in the negative-host-effect heatmaps.
+_GOV_LABELS = {"uk gov": "UK Gov", "us gov": "US Gov"}
+_GOV_LABEL_ORDER = ("US Gov", "UK Gov")
+_GOV_HOME = {"US Gov": "United States", "UK Gov": "United Kingdom"}
+
+
+def _gov_org_labels(con: sqlite3.Connection) -> dict[int, str]:
+    """Map attendance-DB org_id -> synthetic gov label for matched agencies."""
+    out: dict[int, str] = {}
+    for r in con.execute("SELECT org_id, canonical_name FROM org"):
+        name = r["canonical_name"]
+        if not name:
+            continue
+        group = _GOV_GROUP.get(company_key(name))
+        if group:
+            out[r["org_id"]] = _GOV_LABELS[group]
+    return out
 
 
 def cooperation_pairs(data: ContributionData, by: str,
@@ -728,15 +769,22 @@ def _negative_host_effect_rows(meetings: list[dict], top_countries: int = 12,
                                baseline_window: int = 8, min_hosted: int = 2,
                                min_baseline: int = 3,
                                min_expected: float = 30.0,
+                               min_expected_gov: float = 5.0,
                                min_delegate_share_pct: float = 2.0,
                                min_countries: int = 10) -> dict:
     """Pairwise host x delegate-country presence ratios (confirmed F2F only).
 
     ``meetings`` is a chronological list of ``{label, date, host_country,
     people}`` with known host country and at least one attendee; ``people``
-    maps owner country -> distinct confirmed-F2F people. For each host ``H``
-    and delegate country ``C != H`` the actual share is C's pooled people at
-    H-hosted meetings over all *non-H* people there (excluding H from the
+    maps owner country -> distinct confirmed-F2F people. Optional
+    ``gov_people`` maps synthetic gov labels (``US Gov`` / ``UK Gov``) ->
+    distinct confirmed-F2F people hired by those agencies; these are added
+    as extra delegate columns after the countries, using the same
+    non-host-country denominator (so they never double-count it) and a lower
+    ``min_expected_gov`` expected-people cutoff because the gov groups are
+    small subsets of their countries. For each host ``H`` and delegate
+    country ``C != H`` the actual share is C's pooled people at H-hosted
+    meetings over all *non-H* people there (excluding H from the
     denominator, so the host's own home boost cannot mechanically deflate
     everyone else); the baseline is the same share pooled over the union of
     the nearest ``baseline_window`` non-H meetings around each hosted meeting
@@ -746,12 +794,13 @@ def _negative_host_effect_rows(meetings: list[dict], top_countries: int = 12,
     ``min_delegate_share_pct`` of all delegates (usually China, US, UK,
     Germany, India, Korea, Sweden, Finland, Spain, Italy, ...); beyond the
     top ``min_countries`` a country must reach that share — small countries
-    would produce ratios from a handful of people. Host rows with no eligible cell
-    are likewise dropped (listed in ``excluded_hosts``). A pair is eligible
-    only with at least ``min_hosted`` hosted meetings, ``min_baseline``
-    baseline meetings and ``min_expected`` baseline-expected people at the
-    hosted meetings; ineligible pairs carry the ratio as None plus a
-    ``mask_reason``.
+    would produce ratios from a handful of people. Gov columns are always
+    appended when present, regardless of the share cut. Host rows with no
+    eligible cell are likewise dropped (listed in ``excluded_hosts``). A
+    pair is eligible only with at least ``min_hosted`` hosted meetings,
+    ``min_baseline`` baseline meetings and the applicable expected-people
+    threshold at the hosted meetings; ineligible pairs carry the ratio as
+    None plus a ``mask_reason``.
     """
     totals: Counter = Counter()
     for m in meetings:
@@ -761,6 +810,12 @@ def _negative_host_effect_rows(meetings: list[dict], top_countries: int = 12,
     grand_total = sum(totals.values()) or 1
     delegates = [c for rank, (c, n) in enumerate(totals.most_common(top_countries))
                  if rank < min_countries or 100 * n / grand_total >= min_delegate_share_pct]
+
+    gov_totals: Counter = Counter()
+    for m in meetings:
+        for label, n in m.get("gov_people", {}).items():
+            gov_totals[label] += n
+    gov_delegates = [label for label in _GOV_LABEL_ORDER if gov_totals.get(label)]
 
     hosts: list[str] = []
     seen: set[str] = set()
@@ -773,16 +828,21 @@ def _negative_host_effect_rows(meetings: list[dict], top_countries: int = 12,
     hosts.sort(key=lambda h: (-sum(1 for m in meetings if m["host_country"] == h),
                               -hosted_people[h], h))
 
-    def pooled(pool: list[dict], host: str) -> tuple[Counter, int]:
+    def pooled(pool: list[dict], host: str) -> tuple[Counter, int, Counter]:
         counts: Counter = Counter()
         nonhost_total = 0
+        gov_counts: Counter = Counter()
         for m in pool:
             for c, n in m["people"].items():
                 if c in _UNRESOLVED_KEYS or c == host:
                     continue
                 counts[c] += n
                 nonhost_total += n
-        return counts, nonhost_total
+            for label, n in m.get("gov_people", {}).items():
+                if _GOV_HOME.get(label) == host:
+                    continue
+                gov_counts[label] += n
+        return counts, nonhost_total, gov_counts
 
     rows: list[dict] = []
     for host in hosts:
@@ -794,29 +854,30 @@ def _negative_host_effect_rows(meetings: list[dict], top_countries: int = 12,
             baseline_pos.update(nearest[:baseline_window])
         hosted = [meetings[i] for i in hosted_pos]
         baseline = [meetings[i] for i in sorted(baseline_pos)]
-        actual_counts, actual_total = pooled(hosted, host)
-        base_counts, base_total = pooled(baseline, host)
-        for country in delegates:
-            actual = actual_counts.get(country, 0)
-            base = base_counts.get(country, 0)
+        actual_counts, actual_total, actual_gov = pooled(hosted, host)
+        base_counts, base_total, base_gov = pooled(baseline, host)
+
+        def presence_row(country: str, kind: str, cutoff: float,
+                         actual: int, base: int) -> dict:
             actual_share = 100 * actual / actual_total if actual_total else None
             base_share = 100 * base / base_total if base_total else None
             expected = (base_share / 100 * actual_total
                         if base_share is not None else None)
             ratio = actual / expected if expected else None
             reasons: list[str] = []
-            if country == host:
+            if country == host or _GOV_HOME.get(country) == host:
                 reasons.append("host_country")
             if len(hosted) < min_hosted:
                 reasons.append("few_hosted_meetings")
             if len(baseline) < min_baseline:
                 reasons.append("few_baseline_meetings")
-            if expected is None or expected < min_expected:
+            if expected is None or expected < cutoff:
                 reasons.append("small_expected")
             eligible = not reasons
-            rows.append({
+            return {
                 "host_country": host,
                 "delegate_country": country,
+                "delegate_kind": kind,
                 "eligible": eligible,
                 "mask_reason": ";".join(reasons),
                 "n_hosted_meetings": len(hosted),
@@ -831,11 +892,22 @@ def _negative_host_effect_rows(meetings: list[dict], top_countries: int = 12,
                 "deficit_pp": (round(actual_share - base_share, 2)
                                if eligible and actual_share is not None
                                and base_share is not None else None),
-            })
+            }
+
+        for country in delegates:
+            rows.append(presence_row(country, "country", min_expected,
+                                     actual_counts.get(country, 0),
+                                     base_counts.get(country, 0)))
+        for label in gov_delegates:
+            rows.append(presence_row(label, "gov", min_expected_gov,
+                                     actual_gov.get(label, 0),
+                                     base_gov.get(label, 0)))
     eligible_hosts = [h for h in hosts
                       if any(r["eligible"] for r in rows if r["host_country"] == h)]
     rows = [r for r in rows if r["host_country"] in eligible_hosts]
-    return {"rows": rows, "delegate_countries": delegates, "hosts": eligible_hosts,
+    return {"rows": rows, "delegate_countries": delegates + gov_delegates,
+            "gov_delegates": gov_delegates,
+            "hosts": eligible_hosts,
             "excluded_hosts": [h for h in hosts if h not in eligible_hosts],
             "meetings_used": len(meetings)}
 
@@ -848,6 +920,7 @@ def negative_host_effect(data: ContributionData, att: dict,
     meetings are excluded (and counted in the returned coverage).
     """
     people_by_meeting = att.get("by_meeting_people_country", {}) if att else {}
+    gov_by_meeting = att.get("by_meeting_gov_people", {}) if att else {}
     meetings: list[dict] = []
     excluded = {"online": 0, "unknown_location": 0, "unmatched": 0, "no_f2f": 0}
     for meta in data.meetings:
@@ -868,7 +941,8 @@ def negative_host_effect(data: ContributionData, att: dict,
             excluded["no_f2f"] += 1
             continue
         meetings.append({"label": meta.label, "date": meta.date,
-                         "host_country": host, "people": people})
+                         "host_country": host, "people": people,
+                         "gov_people": Counter(gov_by_meeting.get(meta.label, {}))})
     payload = _negative_host_effect_rows(meetings, **kwargs)
     payload["coverage"] = {"meetings_total": len(data.meetings),
                            "meetings_used": payload["meetings_used"],
@@ -900,6 +974,25 @@ def _all_groups_meetings(con: sqlite3.Connection):
         if country not in _UNRESOLVED_KEYS and r["people"]:
             by_meeting[r["meeting_id"]][country] += r["people"]
 
+    # Synthetic gov delegate entities, distinct people per meeting hired by
+    # agencies folded into uk gov / us gov (same vocabulary as cooperation).
+    org_group = _gov_org_labels(con)
+    gov_by_meeting: dict[int, Counter] = defaultdict(Counter)
+    if org_group:
+        org_ids = list(org_group)
+        placeholders = ",".join("?" * len(org_ids))
+        gov_rows = con.execute(f"""
+            SELECT DISTINCT a.meeting_id, a.person_id, a.hiring_org_id
+            FROM attendance a
+            WHERE a.presence_type = 2 AND a.presence_confirmed = 1
+              AND a.hiring_org_id IN ({placeholders})""", org_ids).fetchall()
+        gov_sets: dict[int, dict[str, set]] = defaultdict(lambda: defaultdict(set))
+        for r in gov_rows:
+            gov_sets[r["meeting_id"]][org_group[r["hiring_org_id"]]].add(r["person_id"])
+        for mid, groups in gov_sets.items():
+            gov_by_meeting[mid] = Counter(
+                {label: len(people) for label, people in groups.items()})
+
     meetings: list[dict] = []
     excluded = {"online": 0, "unknown_location": 0, "no_f2f": 0}
     by_year_coverage: dict[str, dict] = {}
@@ -928,6 +1021,7 @@ def _all_groups_meetings(con: sqlite3.Connection):
         label = r["short_title"] or r["title"] or f"meeting#{r['meeting_id']}"
         meetings.append({"label": label, "date": r["start_date"],
                          "host_country": host, "people": Counter(people),
+                         "gov_people": Counter(gov_by_meeting.get(r["meeting_id"], {})),
                          "_id": r["meeting_id"]})
     meetings.sort(key=lambda m: (m["date"] or "", m["_id"]))
     for m in meetings:

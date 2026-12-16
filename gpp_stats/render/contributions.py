@@ -99,7 +99,10 @@ DESCRIPTIONS = {
         "Germany, India, Korea, Sweden, Finland, Spain, Italy), beyond those only countries "
         "reaching 2% of all delegates — and hosts with no eligible cell are dropped — "
         "small countries would otherwise produce dramatic-looking ratios from a handful of people. "
-        "Matched SA3 meetings only, confirmed F2F attendance only — online presence is not counted."
+        "Matched SA3 meetings only, confirmed F2F attendance only — online presence is not counted. "
+        "The US Gov and UK Gov columns on the right are agency-based overlays (subsets of US/UK "
+        "delegates, same non-host denominator and ratio scale); they use a lower expected-people "
+        "cutoff (>=5 vs >=30) because those groups are small."
     ),
     "negative_host_effect_all": (
         "All-3GPP-groups variant of negative_host_effect: rows are host countries, columns are "
@@ -114,7 +117,9 @@ DESCRIPTIONS = {
         "10 largest delegate countries always shown, other countries below 2% of all delegates "
         "excluded). Only "
         "meetings whose location maps to a known country are included (see sidecar coverage); "
-        "confirmed F2F attendance only."
+        "confirmed F2F attendance only. The US Gov and UK Gov columns on the right are "
+        "agency-based overlays (subsets of US/UK delegates, same non-host denominator and ratio "
+        "scale) with a lower expected-people cutoff (>=5 vs >=30)."
     ),
     "negative_host_effect_all_by_year": (
         "Per-calendar-year variant of negative_host_effect_all: one heatmap per meeting start "
@@ -125,7 +130,9 @@ DESCRIPTIONS = {
         "within the year, so columns can differ between years, and sparse years/hosts fall grey "
         "more often. All years share one fixed colour scale (vmax 2.0, recorded in the sidecar) so "
         "colours are comparable across years. The pooled negative_host_effect_all chart over the "
-        "complete period is generated unchanged alongside these files."
+        "complete period is generated unchanged alongside these files. US Gov / UK Gov overlay "
+        "columns use the same lower expected-people cutoff (>=5 vs >=30) but are usually even "
+        "sparser within a single year."
     ),
     "company_efficiency": (
         "Scatter per company: clean contributions (y, weighted 1/n) vs distinct confirmed face-to-face "
@@ -516,7 +523,7 @@ _NEGATIVE_HOST_FIELDS = ["host_country", "delegate_country", "eligible", "mask_r
                          "n_hosted_meetings", "hosted_meetings", "n_baseline_meetings",
                          "actual_people", "expected_people", "baseline_people",
                          "actual_share_pct", "baseline_share_pct", "presence_ratio",
-                         "deficit_pp"]
+                         "deficit_pp", "delegate_kind"]
 
 
 def _negative_host_effect_heatmap(payload, out: Path, chart_class, title, settings, vmax=None):
@@ -535,6 +542,8 @@ def _negative_host_effect_heatmap(payload, out: Path, chart_class, title, settin
         plt.close(fig)
         write_sidecar(out, chart_class,
                       {"presence": "confirmed_f2f", "basis": "owner",
+                       "min_expected_people": _NEGATIVE_HOST_DEFAULTS["min_expected"],
+                       "min_expected_people_gov": _NEGATIVE_HOST_DEFAULTS["min_expected_gov"],
                        "note": "no eligible host x major-delegate pairs",
                        **payload.get("coverage", {}), **settings},
                       _NEGATIVE_HOST_FIELDS, rows)
@@ -561,10 +570,15 @@ def _negative_host_effect_heatmap(payload, out: Path, chart_class, title, settin
                                     max(5.5, len(hosts) * 0.6 + 1.5)))
     im = ax.imshow(matrix, cmap=cmap, norm=TwoSlopeNorm(vmin=0, vcenter=1.0, vmax=vmax),
                    aspect="auto")
+    gov_delegates = set(payload.get("gov_delegates", []))
+    xlabels = [f"{c} *" if c in gov_delegates else c for c in delegates]
     ax.set_xticks(range(len(delegates)))
     # Anchor the END of each label at its tick so labels sit under their
     # own column instead of drifting into the gap between columns.
-    ax.set_xticklabels(delegates, rotation=45, ha="right", fontsize=9)
+    ax.set_xticklabels(xlabels, rotation=45, ha="right", fontsize=9)
+    first_gov = next((j for j, c in enumerate(delegates) if c in gov_delegates), None)
+    if first_gov:
+        ax.axvline(first_gov - 0.5, color="black", linewidth=1.2)
     ax.set_yticks(range(len(hosts)))
     ax.set_yticklabels(hosts, fontsize=9)
     for i, h in enumerate(hosts):
@@ -581,7 +595,10 @@ def _negative_host_effect_heatmap(payload, out: Path, chart_class, title, settin
         f"\u2265{d['min_baseline']} baseline meetings, "
         f"\u2265{d['min_expected']:g} expected people; at least the "
         f"{d['min_countries']} largest delegate countries always shown, others below "
-        f"{d['min_delegate_share_pct']:g}% of all delegates excluded)")
+        f"{d['min_delegate_share_pct']:g}% of all delegates excluded)\n"
+        f"* Gov columns are agency-based subsets of US/UK delegates with a lower "
+        f"expected-people cutoff (\u2265{d['min_expected_gov']:g} vs "
+        f"\u2265{d['min_expected']:g}); same ratio scale and host exclusion")
     ax.set_ylabel("Host country")
     ax.set_title(title)
     fig.colorbar(im, ax=ax, label="Actual / expected confirmed-F2F presence\n"
@@ -599,6 +616,7 @@ def _negative_host_effect_heatmap(payload, out: Path, chart_class, title, settin
              "min_hosted_meetings": _NEGATIVE_HOST_DEFAULTS["min_hosted"],
              "min_baseline_meetings": _NEGATIVE_HOST_DEFAULTS["min_baseline"],
              "min_expected_people": _NEGATIVE_HOST_DEFAULTS["min_expected"],
+             "min_expected_people_gov": _NEGATIVE_HOST_DEFAULTS["min_expected_gov"],
              "min_delegate_share_pct": _NEGATIVE_HOST_DEFAULTS["min_delegate_share_pct"],
              "min_delegate_countries": _NEGATIVE_HOST_DEFAULTS["min_countries"],
              "excluded_hosts": "; ".join(payload.get("excluded_hosts", [])),
@@ -612,6 +630,7 @@ def _negative_host_effect_heatmap(payload, out: Path, chart_class, title, settin
 
 
 _NEGATIVE_HOST_DEFAULTS = {"min_hosted": 2, "min_baseline": 3, "min_expected": 30.0,
+                           "min_expected_gov": 5.0,
                            "min_delegate_share_pct": 2.0, "min_countries": 10}
 
 
